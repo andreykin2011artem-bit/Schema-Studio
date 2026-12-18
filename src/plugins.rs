@@ -34,6 +34,9 @@ impl Manifest {
     pub fn database(&self) -> bool {
         self.kind.as_deref() == Some("database")
     }
+    pub fn migration(&self) -> bool {
+        self.kind.as_deref() == Some("migration")
+    }
     pub fn accepts(&self, dialect: &str) -> bool {
         !self.database() && (self.dialects.is_empty() || self.dialects.iter().any(|s| s == dialect))
     }
@@ -76,8 +79,10 @@ pub fn inspect(path: &Path) -> Result<Manifest, String> {
         return Err("plugin.json больше 64 КБ".into());
     }
     let m: Manifest = serde_json::from_slice(&bytes).map_err(|e| format!("plugin.json: {e}"))?;
-    if !matches!(m.kind.as_deref(), None | Some("generator" | "database"))
-        || m.database() && (m.dialect.is_empty() || m.default_port == 0)
+    if !matches!(
+        m.kind.as_deref(),
+        None | Some("generator" | "database" | "migration")
+    ) || m.database() && (m.dialect.is_empty() || m.default_port == 0)
     {
         return Err("Укажите kind и для адаптера БД — dialect и defaultPort".into());
     }
@@ -103,6 +108,12 @@ pub fn inspect(path: &Path) -> Result<Manifest, String> {
         return Err(format!("Не найден {}", m.entry));
     }
     Ok(m)
+}
+pub fn migrate(path: &Path, input: Vec<u8>) -> Result<Output, String> {
+    if !inspect(path)?.migration() {
+        return Err("Выберите генератор миграций".into());
+    }
+    parse(&execute(Some(path), input, false)?)
 }
 fn parse(data: &[u8]) -> Result<Output, String> {
     if data.len() > LIMIT {
@@ -150,7 +161,7 @@ fn reader<R: Read + Send + 'static>(stream: R, limit: usize) -> mpsc::Receiver<V
 }
 pub fn run(path: Option<&Path>, model: &Model) -> Result<Output, String> {
     let m = path.map(inspect).transpose()?.unwrap_or_else(builtin);
-    if !m.accepts(&model.dialect) {
+    if m.migration() || !m.accepts(&model.dialect) {
         return Err("Генератор не поддерживает эту СУБД".into());
     }
     parse(&execute(path, request(model)?, false)?)
@@ -215,7 +226,7 @@ pub fn connect(login: &crate::db::Login) -> Result<Model, String> {
     Ok(model)
 }
 fn execute(path: Option<&Path>, input: Vec<u8>, database: bool) -> Result<Vec<u8>, String> {
-    let mut cmd = if let Some(path) = path {
+    let cmd = if let Some(path) = path {
         let path = std::path::absolute(path).map_err(|e| e.to_string())?;
         let manifest = inspect(&path)?;
         if manifest.database() != database {
@@ -250,6 +261,9 @@ fn execute(path: Option<&Path>, input: Vec<u8>, database: bool) -> Result<Vec<u8
         ]);
         c
     };
+    process(cmd, input, database)
+}
+fn process(mut cmd: Command, input: Vec<u8>, database: bool) -> Result<Vec<u8>, String> {
     cmd.env_clear();
     for key in [
         "SystemRoot",

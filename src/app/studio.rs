@@ -1,4 +1,5 @@
 use super::*;
+mod comparison;
 mod extensions;
 use crate::{
     db::{Column, Link, UuidDefault},
@@ -9,6 +10,8 @@ use crate::{
 pub(super) struct Studio {
     pub(super) open_local: bool,
     extensions: extensions::Panel,
+    compare: Option<comparison::Panel>,
+    compared_db: Option<comparison::Source>,
     pub(super) trusted: bool,
     pub(super) drivers: Vec<(std::path::PathBuf, crate::plugins::Manifest)>,
     pub(super) creating: bool,
@@ -28,7 +31,7 @@ pub(super) struct Studio {
     confirm: String,
     pub(super) remember: bool,
     pub(super) feedback: String,
-    closing: bool,
+    pub(super) closing: bool,
     comments: bool,
     incoming: Option<(String, Model)>,
     skipped: usize,
@@ -97,8 +100,23 @@ impl App {
             Err(e) => self.studio.note = e,
         }
     }
+    pub(super) fn capture_database(&mut self, model: &Model) -> bool {
+        if self.studio.compare.is_none() {
+            return false;
+        }
+        let name = if self.studio.profile.is_empty() {
+            self.login.database.clone()
+        } else {
+            self.studio.profile.clone()
+        };
+        self.studio.compared_db = Some(comparison::Source::new(name, model.clone()));
+        true
+    }
     pub(super) fn open_connection(&mut self, creating: bool) {
-        if self.studio.dirty && !creating {
+        self.open_connection_mode(creating, false);
+    }
+    fn open_connection_mode(&mut self, creating: bool, compare: bool) {
+        if self.studio.dirty && !creating && !compare {
             self.studio.projects = true;
             self.studio.note = "Сначала сохраните проект или сбросьте изменения".into();
             return;
@@ -436,7 +454,9 @@ impl App {
         self.studio.comments = true;
     }
     fn show_export(&mut self, tab: usize) {
-        let code = if tab == 2 {
+        let code = if tab == 3 {
+            generate::prisma::render(&self.model, self.studio.uuid_override)
+        } else if tab == 2 {
             generate::sql_export(&self.model, self.studio.uuid_override)
                 .unwrap_or_else(|e| format!("-- {}", e.replace(['\r', '\n'], " ")))
         } else {
@@ -452,6 +472,10 @@ impl App {
                 ui.horizontal_centered(|ui| {
                     ui.add_space(7.);
                     ui.menu_button("Файл", |ui| {
+                        if ui.button("Модели из кода…").clicked() {
+                            self.compare_open(true);
+                            ui.close_menu();
+                        }
                         if ui.button("Открыть SQLite…").clicked() {
                             self.open_connection(false);
                             if self.dialog {
@@ -522,9 +546,20 @@ impl App {
                         }
                     }
                     ui.separator();
+                    if ui
+                        .button("Сравнить")
+                        .on_hover_text(
+                            "Сравнить с другой базой, проектом, SQL или моделями из кода",
+                        )
+                        .clicked()
+                    {
+                        self.compare_open(false);
+                    }
                     ui.menu_button("Экспорт", |ui| {
                         if self.model.dialect == "postgresql" {
-                            for (n, label) in ["Django", "SQLAlchemy", "SQL"].iter().enumerate() {
+                            for (n, label) in
+                                ["Django", "SQLAlchemy", "SQL", "Prisma"].iter().enumerate()
+                            {
                                 if ui.button(*label).clicked() {
                                     self.studio.uuid_override = None;
                                     self.show_export(n);
@@ -856,10 +891,10 @@ impl App {
             Modal::new(Id::new("export")).show(ctx,|ui|{
  ui.set_width((ctx.screen_rect().width()-100.).min(970.));
  ui.horizontal(|ui|{
- for (i,name) in ["Django","SQLAlchemy","SQL"].iter().enumerate(){ui.selectable_value(&mut next,i,*name);}
+ for (i,name) in ["Django","SQLAlchemy","SQL","Prisma"].iter().enumerate(){ui.selectable_value(&mut next,i,*name);}
  ui.separator();
  if ui.button("Копировать").clicked(){ctx.copy_text(code.clone());self.studio.feedback="Скопировано".into();}
- if ui.button("Сохранить файл").clicked(){self.studio.feedback=store::export(["models.py","sqlalchemy_models.py","schema.sql"][tab],&code).unwrap_or_else(|e|e);}
+ if ui.button("Сохранить файл").clicked(){self.studio.feedback=store::export(["models.py","sqlalchemy_models.py","schema.sql","schema.prisma"][tab],&code).unwrap_or_else(|e|e);}
  ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
      if ui.add_sized([30., 28.], Button::new(RichText::new("×").size(20.)).frame(false))
          .on_hover_text("Закрыть").clicked() {
@@ -878,7 +913,7 @@ impl App {
     });
     if self.studio.uuid_override.is_some_and(|v|v.server().is_some()){ui.colored_label(GOLD,"Для существующей БД проверьте DEFAULT у столбцов. Экспорт не меняет базу.");}
  }
- ui.weak("Все таблицы проекта. В Python проверьте пометки REVIEW и SKIPPED. SQL содержит только структуру.");
+ if tab==3{ui.weak("Добавьте модели в схему Prisma с PostgreSQL datasource. Проверьте schemas и пометки REVIEW.");}else{ui.weak("Все таблицы проекта. В Python проверьте пометки REVIEW и SKIPPED. SQL содержит только структуру.");}
  if !self.studio.feedback.is_empty(){ui.colored_label(MINT,&self.studio.feedback);}
  ScrollArea::both().max_height(ctx.screen_rect().height()*0.65).show(ui,|ui|{ui.add(TextEdit::multiline(&mut code.as_str()).code_editor().desired_width(f32::INFINITY));});
  });

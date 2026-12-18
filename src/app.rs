@@ -34,6 +34,7 @@ fn action(label: &str) -> Button<'_> {
         .min_size(vec2(126., 32.))
 }
 pub struct App {
+    marks: std::collections::HashMap<(usize, Option<usize>), Color32>,
     studio: Studio,
     fields_tab: bool,
     model: Model,
@@ -56,6 +57,7 @@ pub struct App {
 impl Default for App {
     fn default() -> Self {
         Self {
+            marks: Default::default(),
             studio: Studio::default(),
             fields_tab: false,
             model: db::demo(),
@@ -119,6 +121,11 @@ impl App {
                     self.pending = None;
                     match result {
                         Ok(model) => {
+                            if self.capture_database(&model) {
+                                self.dialog = false;
+                                ctx.request_repaint();
+                                return;
+                            }
                             if self.studio.creating {
                                 self.login.database = self.studio.database.clone();
                                 self.studio.profile.clear();
@@ -849,7 +856,9 @@ impl App {
                 continue;
             }
             let active = self.selected == Some(l.from) || self.selected == Some(l.to);
-            let color = if active {
+            let color = if let Some(tint) = self.marks.get(&(l.from, Some(l.col))) {
+                *tint
+            } else if active {
                 MINT
             } else if self.selected.is_some() {
                 EDGE
@@ -891,7 +900,11 @@ impl App {
             }
             let t = &self.model.tables[i];
             let selected = self.selected == Some(i);
-            let border = if selected { MINT } else { EDGE };
+            let border =
+                self.marks
+                    .get(&(i, None))
+                    .copied()
+                    .unwrap_or(if selected { MINT } else { EDGE });
             p.rect_filled(r, 7., CARD);
             p.rect_filled(
                 Rect::from_min_size(r.min, vec2(r.width(), H * z)),
@@ -938,7 +951,7 @@ impl App {
                 20.,
                 &short(&t.label(), 30),
                 16.,
-                INK,
+                self.marks.get(&(i, None)).copied().unwrap_or(INK),
                 Align2::LEFT_CENTER,
                 W - 26.,
             );
@@ -975,7 +988,7 @@ impl App {
                     y,
                     &short(&c.name, 17),
                     14.,
-                    INK,
+                    self.marks.get(&(i, Some(j))).copied().unwrap_or(INK),
                     Align2::LEFT_CENTER,
                     130.,
                 );
@@ -994,6 +1007,12 @@ impl App {
 }
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        if self.compare_screen(ctx) {
+            if self.studio.closing || ctx.input(|i| i.viewport().close_requested()) {
+                self.studio_dialogs(ctx);
+            }
+            return;
+        }
         let mut by = 1.;
         TopBottomPanel::top("top")
             .exact_height(62.)

@@ -15,7 +15,7 @@ install -m755 target/release/schema-studio "$dir/schema-studio"
 cp README.md LICENSE CONTRIBUTING.md "$dir/"
 cp -r docs examples "$dir/"
 cp plugins/package{,-lock}.json "$dir/plugins/"
-for folder in mysql mongodb sequelize typescript; do
+for folder in mysql mongodb sequelize typescript migration-report; do
     mkdir "$dir/plugins/$folder"
     cp "plugins/$folder/"{plugin.json,*.cjs} "$dir/plugins/$folder/"
 done

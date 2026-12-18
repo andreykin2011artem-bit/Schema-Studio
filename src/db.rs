@@ -406,3 +406,98 @@ fn postgres_fixture() {
         );
     }
 }
+
+#[test]
+#[ignore = "isolated PostgreSQL fixture on port 56349"]
+fn migration_round_trip() {
+    use crate::compare::{diff, migration};
+    let name = format!("{}_changes", std::env::var("PGMAP_TEST_DATABASE").unwrap());
+    assert!(name.starts_with("pgmap_test_"));
+    let mut login = Login {
+        host: "127.0.0.1".into(),
+        port: "56349".into(),
+        tls: false,
+        ..Default::default()
+    };
+    let old = create(login.clone(), &name, &demo()).unwrap();
+    login.database = name;
+    let mut target = old.clone();
+    let customers = target
+        .tables
+        .iter()
+        .position(|t| t.name == "customers")
+        .unwrap();
+    let t = &mut target.tables[customers];
+    t.comment = "Покупатели 'проверка' \\;".into();
+    t.columns[1].ty = "varchar(80)".into();
+    t.columns[1].required = false;
+    t.columns.pop();
+    t.columns.push(Column {
+        name: "say\"hello".into(),
+        ty: "uuid".into(),
+        uuid_default: UuidDefault::DbV4,
+        comment: "Номер".into(),
+        ..Default::default()
+    });
+    let id = target.tables.len();
+    target.tables.push(Table {
+        schema: "crm".into(),
+        name: "notes".into(),
+        comment: "Текст".into(),
+        columns: vec![
+            Column {
+                name: "id".into(),
+                ty: "integer".into(),
+                pk: true,
+                required: true,
+                identity: true,
+                ..Default::default()
+            },
+            Column {
+                name: "owner".into(),
+                ty: "bigint".into(),
+                fk: true,
+                ..Default::default()
+            },
+        ],
+    });
+    target.links.push(Link {
+        from: id,
+        col: 1,
+        to: customers,
+        target: 0,
+        name: "notes_owner_fkey".into(),
+    });
+    let mut plan = diff(&old, &target).unwrap();
+    for c in &mut plan.changes {
+        c.selected = true;
+    }
+    let mut connection = connect(login.clone()).unwrap();
+    connection
+        .batch_execute(&migration(&plan.changes, 0))
+        .unwrap();
+    let actual = load(login.clone()).unwrap();
+    let remaining = diff(&actual, &target).unwrap();
+    assert!(
+        remaining.changes.is_empty(),
+        "{:?}",
+        remaining
+            .changes
+            .iter()
+            .map(|c| &c.text)
+            .collect::<Vec<_>>()
+    );
+    let mut back = diff(&actual, &old).unwrap();
+    for c in &mut back.changes {
+        c.selected = true;
+    }
+    connection
+        .batch_execute(&migration(&back.changes, 0))
+        .unwrap();
+    assert!(
+        diff(&load(login).unwrap(), &old)
+            .unwrap()
+            .changes
+            .is_empty()
+    );
+}

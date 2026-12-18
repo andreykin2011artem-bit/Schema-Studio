@@ -1,9 +1,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod app;
+mod compare;
 mod db;
 mod ddl;
 mod exchange;
 mod generate;
+mod models;
 mod plugins;
 mod sqlite;
 mod store;

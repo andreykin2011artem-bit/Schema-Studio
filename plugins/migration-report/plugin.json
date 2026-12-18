@@ -1,0 +1,9 @@
+{
+  "apiVersion": 1,
+  "name": "Markdown · план миграции",
+  "version": "1.0.0",
+  "kind": "migration",
+  "runtime": "node",
+  "entry": "report.cjs",
+  "dialects": ["postgresql"]
+}

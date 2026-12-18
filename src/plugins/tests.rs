@@ -25,6 +25,9 @@ fn node_plugins() {
     assert!(built.files[0].content.contains("belongsTo"));
     let example = run(Some(Path::new("plugins/typescript/plugin.json")), &m).unwrap();
     assert_eq!(example.files.len(), 6);
+    let data=serde_json::to_vec(&serde_json::json!({"apiVersion":1,"operation":"migrate","dialect":"postgresql","before":m,"after":m,"statements":["SELECT 1;"]})).unwrap();
+    let report = migrate(Path::new("plugins/migration-report/plugin.json"), data).unwrap();
+    assert!(report.files[0].content.contains("SELECT 1;"));
 }
 #[test]
 #[ignore = "requires disposable local MySQL and MongoDB containers"]

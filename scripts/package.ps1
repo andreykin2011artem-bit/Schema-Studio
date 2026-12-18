@@ -15,7 +15,7 @@ try {
     Copy-Item -Path docs/*.md,docs/*.svg,docs/*.png,docs/*.mp4,docs/*.gif -Destination "$dir/docs"
     Copy-Item -LiteralPath examples -Destination $dir -Recurse -Force
     Copy-Item -LiteralPath plugins/package.json,plugins/package-lock.json -Destination "$dir/plugins"
-    foreach ($folder in 'mysql','mongodb','sequelize','typescript') {
+    foreach ($folder in 'mysql','mongodb','sequelize','typescript','migration-report') {
         $null = New-Item -ItemType Directory -Force "$dir/plugins/$folder"
         Get-ChildItem -LiteralPath "plugins/$folder" -File | Where-Object { $_.Extension -in '.json','.cjs' } | Copy-Item -Destination "$dir/plugins/$folder"
     }

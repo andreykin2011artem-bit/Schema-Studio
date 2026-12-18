@@ -105,7 +105,8 @@ impl App {
  }else{ui.colored_label(GOLD,"Плагин недоступен");}
  ui.with_layout(Layout::right_to_left(Align::Center),|ui|{
  if let Ok(m)=manifest && m.database(){ui.colored_label(MINT,"Адаптер БД");}
- if let Ok(m)=manifest && !m.database() && ui.add_enabled(m.accepts(&self.model.dialect),Button::new("Запустить")).on_disabled_hover_text("СУБД не поддерживается").clicked(){
+ if let Ok(m)=manifest && m.migration(){ui.colored_label(BLUE,"Сравнить → Миграция");}
+ if let Ok(m)=manifest && !m.database() && !m.migration() && ui.add_enabled(m.accepts(&self.model.dialect),Button::new("Запустить")).on_disabled_hover_text("СУБД не поддерживается").clicked(){
  let (tx,rx)=mpsc::channel();
  panel.pending=Some(rx);panel.error.clear();panel.status.clear();panel.active=m.name.clone();
  let model=self.model.clone();let path=path.clone();let ctx=ctx.clone();

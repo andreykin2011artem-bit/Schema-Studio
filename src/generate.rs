@@ -1,3 +1,4 @@
+pub mod prisma;
 use crate::db::*;
 use std::collections::{BTreeSet, HashSet};
 pub const TYPES: &[&str] = &[
@@ -23,13 +24,13 @@ pub const TYPES: &[&str] = &[
 pub fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
 }
-fn full(t: &Table) -> String {
+pub(crate) fn full(t: &Table) -> String {
     format!("{}.{}", quote(&t.schema), quote(&t.name))
 }
 pub fn valid(s: &str) -> bool {
     !s.trim().is_empty() && s.len() <= 63 && !s.contains('\0')
 }
-fn kind(s: &str) -> Option<String> {
+pub(crate) fn kind(s: &str) -> Option<String> {
     let s = s
         .to_lowercase()
         .replace("character varying", "varchar")
@@ -171,7 +172,7 @@ pub fn sql_export(m: &Model, override_pk: Option<UuidDefault>) -> Result<String,
     }
     Ok(out)
 }
-fn groups(m: &Model) -> Vec<Vec<&Link>> {
+pub(crate) fn groups(m: &Model) -> Vec<Vec<&Link>> {
     let mut map = std::collections::BTreeMap::new();
     for l in &m.links {
         map.entry((l.from, l.to, &l.name))

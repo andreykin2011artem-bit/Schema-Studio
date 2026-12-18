@@ -134,16 +134,24 @@ pub fn load(path: &Path) -> Result<(String, Model, usize), String> {
     Ok((doc.name, doc.schema, 0))
 }
 pub fn choose(save: bool) -> Result<Option<PathBuf>, String> {
-    choose_file(save, false, false)
+    choose_file(save, false, false, false)
 }
 pub fn choose_plugin() -> Result<Option<PathBuf>, String> {
-    choose_file(false, true, false)
+    choose_file(false, true, false, false)
 }
 pub fn choose_sqlite() -> Result<Option<PathBuf>, String> {
-    choose_file(false, false, true)
+    choose_file(false, false, true, false)
+}
+pub fn choose_models() -> Result<Option<PathBuf>, String> {
+    choose_file(false, false, false, true)
 }
 #[cfg(target_os = "linux")]
-fn choose_file(save: bool, plugin: bool, sqlite: bool) -> Result<Option<PathBuf>, String> {
+fn choose_file(
+    save: bool,
+    plugin: bool,
+    sqlite: bool,
+    code: bool,
+) -> Result<Option<PathBuf>, String> {
     let dialog = rfd::FileDialog::new();
     if save {
         let Some(path) = dialog
@@ -162,7 +170,11 @@ fn choose_file(save: bool, plugin: bool, sqlite: bool) -> Result<Option<PathBuf>
         }
         return Ok(Some(path));
     }
-    let dialog = if plugin {
+    let dialog = if code {
+        dialog
+            .set_title("Модели проекта")
+            .add_filter("Django, SQLAlchemy, Prisma", &["py", "prisma"])
+    } else if plugin {
         dialog
             .set_title("Подключить plugin.json")
             .add_filter("JSON", &["json"])
@@ -179,21 +191,28 @@ fn choose_file(save: bool, plugin: bool, sqlite: bool) -> Result<Option<PathBuf>
     Ok(dialog.pick_file())
 }
 #[cfg(windows)]
-fn choose_file(save: bool, plugin: bool, sqlite: bool) -> Result<Option<PathBuf>, String> {
+fn choose_file(
+    save: bool,
+    plugin: bool,
+    sqlite: bool,
+    code: bool,
+) -> Result<Option<PathBuf>, String> {
     let mut buf = vec![0u16; 32768];
     if save {
         for (slot, c) in buf.iter_mut().zip("schema.pgmap".encode_utf16()) {
             *slot = c
         }
     }
-    let filter: Vec<u16> = if sqlite{"SQLite\0*.db;*.sqlite;*.sqlite3;*.db3\0Все файлы\0*.*\0\0"}else if plugin{"Манифест плагина (plugin.json)\0plugin.json\0\0"}else if save {
+    let filter: Vec<u16> = if code {"Модели проекта\0*.py;*.prisma\0\0"}else if sqlite{"SQLite\0*.db;*.sqlite;*.sqlite3;*.db3\0Все файлы\0*.*\0\0"}else if plugin{"Манифест плагина (plugin.json)\0plugin.json\0\0"}else if save {
         "Schema Studio (*.pgmap)\0*.pgmap\0\0"
     } else {
         "Schema Studio и SQL\0*.pgmap;*.sql\0PostgreSQL (*.sql)\0*.sql\0Schema Studio (*.pgmap)\0*.pgmap\0\0"
     }
     .encode_utf16()
     .collect();
-    let title: Vec<u16> = if sqlite {
+    let title: Vec<u16> = if code {
+        "Модели проекта\0"
+    } else if sqlite {
         "Открыть SQLite только для чтения\0"
     } else if plugin {
         "Подключить плагин Schema Studio\0"
@@ -204,7 +223,7 @@ fn choose_file(save: bool, plugin: bool, sqlite: bool) -> Result<Option<PathBuf>
     }
     .encode_utf16()
     .collect();
-    let ext: Vec<u16> = if sqlite {
+    let ext: Vec<u16> = if code || sqlite {
         "\0"
     } else if plugin {
         "json\0"
@@ -249,7 +268,7 @@ fn choose_file(save: bool, plugin: bool, sqlite: bool) -> Result<Option<PathBuf>
     }
     let end = buf.iter().position(|&x| x == 0).unwrap_or(buf.len());
     let path = PathBuf::from(OsString::from_wide(&buf[..end]));
-    if plugin || sqlite {
+    if plugin || sqlite || code {
         return Ok(Some(path));
     }
     if !path.extension().is_some_and(|s| {

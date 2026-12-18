@@ -1,0 +1,10 @@
+{
+  "name": "schema-studio-adapters",
+  "private": true,
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "dependencies": {
+    "mysql2": "3.27.0",
+    "mongodb": "6.22.0"
+  }
+}

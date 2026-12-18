@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="242" height="60" viewBox="0 0 242 60">
+  <title>Скачать Windows x64</title>
+  <rect width="242" height="60" rx="12" fill="#53e7c7"/>
+  <g fill="none" stroke="#0b1930" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M30 17v18m-8-8 8 8 8-8m-20 9v6h24v-6"/>
+  </g>
+  <g fill="#0b1930" font-family="DejaVu Sans, sans-serif">
+    <text x="58" y="26" font-size="17" font-weight="bold">Windows x64</text>
+    <text x="58" y="45" font-size="13">Скачать · ZIP</text>
+  </g>
+</svg>

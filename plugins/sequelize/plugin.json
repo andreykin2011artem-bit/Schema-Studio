@@ -1,0 +1,9 @@
+{
+  "apiVersion": 1,
+  "kind": "generator",
+  "dialects": ["postgresql"],
+  "name": "Sequelize 6",
+  "version": "1.0.0",
+  "runtime": "node",
+  "entry": "generate.cjs"
+}

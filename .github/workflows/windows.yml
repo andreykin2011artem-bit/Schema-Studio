@@ -1,0 +1,36 @@
+name: Windows and Linux
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    env:
+      RUSTUP_TOOLCHAIN: "1.95.0"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: rustup toolchain install 1.95.0 --profile minimal --component rustfmt,clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --release --all-targets -- -D warnings
+      - run: cargo test --locked --release
+      - run: cargo test --locked --release plugins::tests::node_plugins -- --ignored
+      - if: runner.os == 'Windows'
+        run: ./scripts/package.ps1
+      - if: runner.os == 'Linux'
+        run: bash scripts/package-linux.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Schema-Studio-${{ runner.os }}-x64
+          path: |
+            dist/*-windows-x64.zip
+            dist/*-linux-x64.tar.gz
+          if-no-files-found: error

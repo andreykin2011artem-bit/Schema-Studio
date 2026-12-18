@@ -1,0 +1,10 @@
+{
+  "apiVersion": 1,
+  "kind": "database",
+  "name": "MySQL",
+  "version": "1.0.0",
+  "runtime": "node",
+  "entry": "read.cjs",
+  "dialect": "mysql",
+  "defaultPort": 3306
+}

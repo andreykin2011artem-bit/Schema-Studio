@@ -1,0 +1,364 @@
+{
+  "format": "pg-map",
+  "version": 1,
+  "name": "Магазин",
+  "schema": {
+    "positions": [
+      [
+        0.0,
+        0.0
+      ],
+      [
+        366.0,
+        0.0
+      ],
+      [
+        732.0,
+        0.0
+      ],
+      [
+        0.0,
+        246.0
+      ],
+      [
+        366.0,
+        246.0
+      ],
+      [
+        732.0,
+        246.0
+      ]
+    ],
+    "tables": [
+      {
+        "comment": "",
+        "schema": "shop",
+        "name": "customers",
+        "columns": [
+          {
+            "comment": "",
+            "uuid_default": "V4",
+            "identity": false,
+            "name": "id",
+            "ty": "uuid",
+            "pk": true,
+            "fk": false,
+            "required": true
+          },
+          {
+            "comment": "",
+            "uuid_default": "Manual",
+            "identity": false,
+            "name": "name",
+            "ty": "text",
+            "pk": false,
+            "fk": false,
+            "required": true
+          },
+          {
+            "comment": "",
+            "uuid_default": "Manual",
+            "identity": false,
+            "name": "email",
+            "ty": "text",
+            "pk": false,
+            "fk": false,
+            "required": true
+          },
+          {
+            "comment": "",
+            "uuid_default": "Manual",
+            "identity": false,
+            "name": "city",
+            "ty": "text",
+            "pk": false,
+            "fk": false,
+            "required": true
+          }
+        ]
+      },
+      {
+        "comment": "Заказы покупателей интернет-магазина.",
+        "schema": "shop",
+        "name": "orders",
+        "columns": [
+          {
+            "comment": "",
+            "uuid_default": "DbV7",
+            "identity": false,
+            "name": "id",
+            "ty": "uuid",
+            "pk": true,
+            "fk": false,
+            "required": true
+          },
+          {
+            "comment": "Покупатель, оформивший заказ.",
+            "uuid_default": "Manual",
+            "identity": false,
+            "name": "customer_id",
+            "ty": "uuid",
+            "pk": false,
+            "fk": true,
+            "required": true
+          },
+          {
+            "comment": "",
+            "uuid_default": "Manual",
+            "identity": false,
+            "name": "status",
+            "ty": "varchar",
+            "pk": false,
+            "fk": false,
+            "required": true
+          },
+          {
+            "comment": "",
+            "uuid_default": "Manual",
+            "identity": false,
+            "name": "created_at",
+            "ty": "timestamptz",
+            "pk": false,
+            "fk": false,
+            "required": true
+          },
+          {
+            "comment": "Сумма заказа после скидок, в рублях.",
+            "uuid_default": "Manual",
+            "identity": false,
+            "name": "total",
+            "ty": "numeric(12,2)",
+            "pk": false,
+            "fk": false,
+            "required": true
+          }
+        ]
+      },
+      {
+        "comment": "",
+        "schema": "shop",
+        "name": "order_items",
+        "columns": [
+          {
+            "comment": "",
+            "uuid_default": "Manual",
+            "identity": true,
+            "name": "id",
+            "ty": "bigint",
+            "pk": true,
+            "fk": false,
+            "required": true
+          },
+          {
+            "comment": "",
+            "uuid_default": "Manual",
+            "identity": false,
+            "name": "order_id",
+            "ty": "uuid",
+            "pk": false,
+            "fk": true,
+            "required": true
+          },
+          {
+            "comment": "",
+            "uuid_default": "Manual",
+            "identity": false,
+            "name": "product_id",
+            "ty": "bigint",
+            "pk": false,
+            "fk": true,
+            "required": true
+          },
+          {
+            "comment": "",
+            "uuid_default": "Manual",
+            "identity": false,
+            "name": "quantity",
+            "ty": "integer",
+            "pk": false,
+            "fk": false,
+            "required": true
+          }
+        ]
+      },
+      {
+        "comment": "",
+        "schema": "shop",
+        "name": "payments",
+        "columns": [
+          {
+            "comment": "",
+            "uuid_default": "Manual",
+            "identity": true,
+            "name": "id",
+            "ty": "bigint",
+            "pk": true,
+            "fk": false,
+            "required": true
+          },
+          {
+            "comment": "",
+            "uuid_default": "Manual",
+            "identity": false,
+            "name": "order_id",
+            "ty": "uuid",
+            "pk": false,
+            "fk": true,
+            "required": true
+          },
+          {
+            "comment": "",
+            "uuid_default": "Manual",
+            "identity": false,
+            "name": "amount",
+            "ty": "numeric(12,2)",
+            "pk": false,
+            "fk": false,
+            "required": true
+          },
+          {
+            "comment": "",
+            "uuid_default": "Manual",
+            "identity": false,
+            "name": "paid_at",
+            "ty": "timestamptz",
+            "pk": false,
+            "fk": false,
+            "required": false
+          }
+        ]
+      },
+      {
+        "comment": "",
+        "schema": "shop",
+        "name": "products",
+        "columns": [
+          {
+            "comment": "",
+            "uuid_default": "Manual",
+            "identity": true,
+            "name": "id",
+            "ty": "bigint",
+            "pk": true,
+            "fk": false,
+            "required": true
+          },
+          {
+            "comment": "",
+            "uuid_default": "Manual",
+            "identity": false,
+            "name": "sku",
+            "ty": "varchar",
+            "pk": false,
+            "fk": false,
+            "required": true
+          },
+          {
+            "comment": "",
+            "uuid_default": "Manual",
+            "identity": false,
+            "name": "title",
+            "ty": "text",
+            "pk": false,
+            "fk": false,
+            "required": true
+          },
+          {
+            "comment": "",
+            "uuid_default": "Manual",
+            "identity": false,
+            "name": "price",
+            "ty": "numeric",
+            "pk": false,
+            "fk": false,
+            "required": true
+          }
+        ]
+      },
+      {
+        "comment": "",
+        "schema": "shop",
+        "name": "inventory",
+        "columns": [
+          {
+            "comment": "",
+            "uuid_default": "Manual",
+            "identity": true,
+            "name": "id",
+            "ty": "bigint",
+            "pk": true,
+            "fk": false,
+            "required": true
+          },
+          {
+            "comment": "",
+            "uuid_default": "Manual",
+            "identity": false,
+            "name": "product_id",
+            "ty": "bigint",
+            "pk": false,
+            "fk": true,
+            "required": true
+          },
+          {
+            "comment": "",
+            "uuid_default": "Manual",
+            "identity": false,
+            "name": "location",
+            "ty": "text",
+            "pk": false,
+            "fk": false,
+            "required": true
+          },
+          {
+            "comment": "",
+            "uuid_default": "Manual",
+            "identity": false,
+            "name": "stock",
+            "ty": "integer",
+            "pk": false,
+            "fk": false,
+            "required": true
+          }
+        ]
+      }
+    ],
+    "links": [
+      {
+        "from": 1,
+        "col": 1,
+        "to": 0,
+        "target": 0,
+        "name": "orders_customer_id_fkey"
+      },
+      {
+        "from": 2,
+        "col": 1,
+        "to": 1,
+        "target": 0,
+        "name": "order_items_order_id_fkey"
+      },
+      {
+        "from": 2,
+        "col": 2,
+        "to": 4,
+        "target": 0,
+        "name": "order_items_product_id_fkey"
+      },
+      {
+        "from": 3,
+        "col": 1,
+        "to": 1,
+        "target": 0,
+        "name": "payments_order_id_fkey"
+      },
+      {
+        "from": 5,
+        "col": 1,
+        "to": 4,
+        "target": 0,
+        "name": "inventory_product_id_fkey"
+      }
+    ]
+  }
+}

@@ -14,6 +14,8 @@ pub(super) struct Studio {
     pub(super) creating: bool,
     pub(super) database: String,
     pub(super) profile: String,
+    selected_profile: String,
+    profile_query: String,
     pub(super) design: bool,
     pub(super) note: String,
     library: Library,
@@ -24,8 +26,8 @@ pub(super) struct Studio {
     uuid_override: Option<UuidDefault>,
     dirty: bool,
     confirm: String,
-    remember: bool,
-    feedback: String,
+    pub(super) remember: bool,
+    pub(super) feedback: String,
     closing: bool,
     comments: bool,
     incoming: Option<(String, Model)>,
@@ -107,6 +109,11 @@ impl App {
         }
         self.refresh_library();
         self.studio.creating = creating;
+        self.studio.profile_query.clear();
+        self.studio.confirm.clear();
+        if self.studio.profile.is_empty() {
+            self.studio.selected_profile.clear();
+        }
         self.studio.trusted = false;
         self.studio.drivers = crate::plugins::installed(&self.studio.library)
             .into_iter()
@@ -118,12 +125,105 @@ impl App {
         if creating && (self.login.sqlite || self.login.adapter.is_some()) {
             self.login = Login::default();
             self.studio.profile.clear();
+            self.studio.selected_profile.clear();
         }
         self.studio.feedback.clear();
         self.error.clear();
         self.dialog = true;
     }
-    pub(super) fn profiles(&mut self, ui: &mut Ui) {
+    fn select_connection(&mut self, name: String) {
+        let s = &mut self.studio;
+        s.feedback.clear();
+        s.confirm.clear();
+        s.trusted = false;
+        let result = if name.is_empty() {
+            Ok(Login::default())
+        } else {
+            s.library.login(&name)
+        };
+        match result {
+            Ok(l) if s.creating && (l.sqlite || l.adapter.is_some()) => {
+                self.error = "Для создания базы выберите подключение PostgreSQL".into()
+            }
+            Ok(l) => {
+                s.remember = !l.password.is_empty();
+                self.login = l;
+                s.selected_profile.clone_from(&name);
+                s.profile = name;
+                self.error.clear();
+            }
+            Err(e) => self.error = e,
+        }
+    }
+
+    pub(super) fn connection_list(&mut self, ui: &mut Ui) {
+        let s = &mut self.studio;
+        let mut pick = None;
+        ui.label(
+            RichText::new(format!("Сохранённые · {}", s.library.profiles.len()))
+                .strong()
+                .color(MINT),
+        );
+        if ui
+            .add_sized(
+                [ui.available_width(), 32.],
+                Button::new("+ Новое подключение"),
+            )
+            .clicked()
+        {
+            s.profile_query.clear();
+            pick = Some(String::new());
+        }
+        if s.library.profiles.is_empty() {
+            ui.add_space(8.);
+            ui.weak("Здесь появятся ваши подключения.");
+            ui.weak("Введите название справа и нажмите «Сохранить».");
+        } else {
+            ui.add(
+                TextEdit::singleline(&mut s.profile_query)
+                    .id(Id::new("connection-search"))
+                    .desired_width(f32::INFINITY)
+                    .hint_text("Поиск по названию")
+                    .min_size(vec2(0., 26.)),
+            );
+            let query = s.profile_query.trim().to_lowercase();
+            ScrollArea::vertical()
+                .id_salt("saved-connections")
+                .show(ui, |ui| {
+                    let mut found = false;
+                    for name in s
+                        .library
+                        .profiles
+                        .keys()
+                        .filter(|n| n.to_lowercase().contains(&query))
+                    {
+                        found = true;
+                        let selected = name == &s.selected_profile;
+                        let label = RichText::new(short(name, 23))
+                            .color(if selected { MINT } else { INK })
+                            .size(14.);
+                        if ui
+                            .add_sized(
+                                [ui.available_width(), 32.],
+                                SelectableLabel::new(selected, label),
+                            )
+                            .on_hover_text(name)
+                            .clicked()
+                        {
+                            pick = Some(name.clone())
+                        }
+                    }
+                    if !found {
+                        ui.weak("Ничего не найдено");
+                    }
+                });
+        }
+        if let Some(name) = pick {
+            self.select_connection(name);
+        }
+    }
+
+    pub(super) fn connection_settings(&mut self, ui: &mut Ui) {
         let s = &mut self.studio;
         if !s.creating {
             let mut choice = None;
@@ -139,9 +239,9 @@ impl App {
                 "PostgreSQL"
             };
             ui.horizontal(|ui| {
-                ui.label("СУБД");
+                ui.add_sized([121., 24.], Label::new("Тип базы").halign(Align::Min));
                 ComboBox::from_id_salt("database-driver")
-                    .width(285.)
+                    .width(314.)
                     .selected_text(current)
                     .show_ui(ui, |ui| {
                         if ui
@@ -180,111 +280,117 @@ impl App {
                         }
                     });
             });
-            if let Some(l) = choice {
+            if let Some(l) = choice
+                && (l.sqlite != self.login.sqlite || l.adapter != self.login.adapter)
+            {
                 self.login = l;
-                s.profile.clear();
+                if !s.selected_profile.is_empty() {
+                    s.profile.clear();
+                }
+                s.selected_profile.clear();
+                s.confirm.clear();
                 s.trusted = false;
                 s.remember = false;
                 s.feedback.clear();
                 self.error.clear();
             }
         }
-        let mut pick = None;
+
         ui.horizontal(|ui| {
-            ComboBox::from_id_salt("profiles")
-                .width(204.)
-                .selected_text("Выбрать подключение")
-                .show_ui(ui, |ui| {
-                    if ui.selectable_label(false, "+ Новое подключение").clicked() {
-                        pick = Some(String::new())
-                    }
-                    for name in s.library.profiles.keys() {
-                        if ui.selectable_label(false, name).clicked() {
-                            pick = Some(name.clone())
-                        }
-                    }
-                });
-            ui.add(
-                TextEdit::singleline(&mut s.profile)
-                    .hint_text("Название профиля")
-                    .desired_width(210.),
-            );
+            ui.add_sized([121., 24.], Label::new("Название").halign(Align::Min));
+            if ui
+                .add(
+                    TextEdit::singleline(&mut s.profile)
+                        .hint_text("Например, Магазин")
+                        .desired_width(306.)
+                        .min_size(vec2(0., 24.)),
+                )
+                .changed()
+            {
+                s.confirm.clear();
+                s.feedback.clear();
+            }
         });
-        if let Some(name) = pick {
-            s.feedback.clear();
-            s.confirm.clear();
-            match if name.is_empty() {
-                Ok(Login::default())
-            } else {
-                s.library.login(&name)
-            } {
-                Ok(l) if s.creating && (l.sqlite || l.adapter.is_some()) => {
-                    self.error = "Выберите профиль PostgreSQL".into()
-                }
-                Ok(l) => {
-                    s.trusted = false;
-                    s.remember = !l.password.is_empty();
-                    self.login = l;
-                    s.profile = name;
+        ui.separator();
+    }
+
+    pub(super) fn profile_actions(&mut self, ui: &mut Ui) {
+        let s = &mut self.studio;
+        let name = if s.selected_profile == s.profile {
+            s.profile.clone()
+        } else {
+            s.profile.trim().to_owned()
+        };
+        let exists = s.library.profiles.contains_key(&name);
+        let current = exists && name == s.selected_profile;
+        let missing_password = s.remember && !self.login.sqlite && self.login.password.is_empty();
+        let can_save = !name.is_empty() && (!exists || current) && !missing_password;
+        let hint = if name.is_empty() {
+            "Введите название подключения"
+        } else if missing_password {
+            "Введите пароль или снимите флажок «Запомнить пароль»"
+        } else if !can_save {
+            "Это имя занято. Выберите подключение слева или укажите другое имя."
+        } else {
+            "Сохранить параметры на этом устройстве"
+        };
+        if ui
+            .add_enabled(
+                can_save,
+                Button::new(if current {
+                    "Обновить"
+                } else {
+                    "Сохранить"
+                }),
+            )
+            .on_disabled_hover_text(hint)
+            .on_hover_text(hint)
+            .clicked()
+        {
+            let mut login = self.login.clone();
+            if !s.remember {
+                login.password.clear();
+            }
+            match s.library.save_login(name.clone(), &login) {
+                Ok(()) => {
+                    s.feedback = "Сохранено".into();
+                    s.selected_profile.clone_from(&name);
+                    s.profile.clone_from(&name);
+                    s.profile_query.clear();
+                    s.confirm.clear();
                     self.error.clear();
                 }
                 Err(e) => self.error = e,
             }
         }
-        ui.horizontal(|ui| {
-            if !self.login.sqlite {
-                ui.checkbox(&mut s.remember, "Запомнить пароль");
-            }
-            let exists = s.library.profiles.contains_key(&s.profile);
+        if current {
+            let label = format!("remove:{name}");
+            let confirm = s.confirm == label;
             if ui
-                .button(if exists {
-                    "Обновить"
-                } else {
-                    "Сохранить"
-                })
-                .clicked()
-            {
-                let mut l = self.login.clone();
-                if !s.remember {
-                    l.password.clear()
-                }
-                match s.library.save_login(s.profile.clone(), &l) {
-                    Ok(()) => {
-                        s.feedback = "Профиль сохранён".into();
-                        self.error.clear()
-                    }
-                    Err(e) => self.error = e,
-                }
-            }
-            if exists {
-                let label = format!("remove:{}", s.profile);
-                if ui
-                    .button(if s.confirm == label {
+                .button(
+                    RichText::new(if confirm {
                         "Точно удалить?"
                     } else {
                         "Удалить"
                     })
-                    .clicked()
-                {
-                    if s.confirm == label {
-                        match s.library.remove_login(&s.profile) {
-                            Ok(()) => {
-                                s.profile.clear();
-                                s.feedback = "Профиль удалён".into();
-                                self.login.password.clear()
-                            }
-                            Err(e) => self.error = e,
+                    .color(Color32::LIGHT_RED),
+                )
+                .on_hover_text("Удалить сохранённое подключение с этого устройства")
+                .clicked()
+            {
+                if confirm {
+                    match s.library.remove_login(&name) {
+                        Ok(()) => {
+                            self.select_connection(String::new());
+                            self.studio.feedback = "Удалено".into();
                         }
-                    } else {
-                        s.confirm = label
+                        Err(e) => self.error = e,
                     }
+                } else {
+                    s.confirm = label
                 }
             }
-        });
-        if !s.feedback.is_empty() {
-            ui.colored_label(MINT, &s.feedback);
         }
-        ui.separator();
     }
     fn start_design(&mut self, model: Model, name: String, dirty: bool) {
         self.model = model;
@@ -357,6 +463,7 @@ impl App {
                                             ..Default::default()
                                         };
                                         self.studio.profile.clear();
+                                        self.studio.selected_profile.clear();
                                         self.studio.remember = false;
                                         self.studio.open_local = true;
                                     }
@@ -874,4 +981,83 @@ fn editor_and_previews() {
     app.open_connection(true);
     frame(&mut app);
     assert!(app.dialog && app.studio.creating);
+}
+
+#[test]
+fn connections_fit_small_window_and_close() {
+    let ctx = Context::default();
+    let mut app = App {
+        dialog: true,
+        ..Default::default()
+    };
+    app.login.password = "temporary".into();
+    app.error = "Ошибка подключения ".repeat(50);
+    for n in 0..50 {
+        app.studio
+            .library
+            .profiles
+            .insert(format!("Сервер {n:02}"), vec![]);
+    }
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(920., 580.));
+    let frame = |app: &mut App, events| {
+        ctx.run(
+            RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            },
+            |ctx| app.connection(ctx),
+        )
+    };
+    for _ in 0..3 {
+        let _ = frame(&mut app, vec![]);
+    }
+    let output = frame(&mut app, vec![]);
+    let locate = |text: &str| {
+        output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == text => {
+                    let r = t.visual_bounding_rect();
+                    assert!(
+                        screen.contains_rect(r) && s.clip_rect.contains(r.center()),
+                        "{text} {r:?} {:?}",
+                        s.clip_rect
+                    );
+                    Some(r.center())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("Missing {text}"))
+    };
+    let pos = locate("×");
+    let connect = locate("Подключиться");
+    assert!(pos.x > connect.x && pos.y < connect.y);
+    assert!(locate("Сервер 00").x < locate("Название").x);
+    let _ = frame(&mut app, vec![Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        let _ = frame(
+            &mut app,
+            vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+    }
+    assert!(!app.dialog && app.login.password.is_empty());
+}
+
+#[test]
+fn new_connection_clears_saved_details() {
+    let mut app = App::default();
+    app.login.sqlite = true;
+    app.login.database = "example.sqlite".into();
+    app.studio.profile = "Example".into();
+    app.studio.trusted = true;
+    app.select_connection(String::new());
+    assert!(!app.login.sqlite && !app.studio.trusted);
+    assert!(app.studio.profile.is_empty() && app.studio.selected_profile.is_empty());
 }

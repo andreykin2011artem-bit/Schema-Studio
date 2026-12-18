@@ -73,7 +73,7 @@ process.stdout.write(JSON.stringify({
 
 ## Адаптер БД
 
-Примеры — [MySQL](../plugins/mysql) и [MongoDB](../plugins/mongodb). Укажите `"kind":"database"`, уникальный `dialect` и числовой `defaultPort`. После подключения в меню плагинов выберите адаптер в **Подключиться → СУБД**. В отличие от генератора, адаптер возвращает схему.
+Примеры — [MySQL](../plugins/mysql) и [MongoDB](../plugins/mongodb). Укажите `"kind":"database"`, уникальный `dialect` и числовой `defaultPort`. После подключения в меню плагинов выберите адаптер в **Подключения → Тип базы**. В отличие от генератора, адаптер возвращает схему.
 
 ```json
 {

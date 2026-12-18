@@ -154,114 +154,246 @@ impl App {
                 _ => {}
             }
         }
+        let idle = self.pending.is_none();
+        let creating = self.studio.creating;
+        let mut submit = std::mem::take(&mut self.studio.open_local) && self.login.sqlite;
+        let mut close = false;
+        let searching = ctx.memory(|m| m.has_focus(Id::new("connection-search")));
         egui::Modal::new(Id::new("login")).show(ctx, |ui| {
-            ui.set_width(482.);
-            let creating=self.studio.creating;
-            ui.heading(if creating{"Создать новую базу PostgreSQL"}else{"Подключение к базе данных"});
-            ScrollArea::vertical().max_height(ctx.screen_rect().height()-110.).show(ui,|ui|{
-            let idle = self.pending.is_none();
-            let mut submit = std::mem::take(&mut self.studio.open_local)&&self.login.sqlite;
-            ui.add_enabled_ui(idle, |ui| {
-                self.profiles(ui);
-                let l = &mut self.login;
-                let mut ready=true;
-                if l.sqlite{
-                    ui.horizontal(|ui|{
-                        ui.add(TextEdit::singleline(&mut l.database).desired_width(323.).hint_text("Путь к файлу SQLite"));
-                        if ui.button("Выбрать файл…").clicked(){match crate::exchange::choose_sqlite(){
-                            Ok(Some(p))=>l.database=p.display().to_string(),Ok(None)=>{},Err(e)=>self.error=e
-                        }}
-                    });
-                    ui.weak("SQLite встроен в приложение. Файл открывается только для чтения.");
-                }else{
-                Grid::new("fields").spacing([14., 12.]).show(ui, |ui| {
-                    for (name, field, secret) in [
-                        ("Сервер", &mut l.host, false),
-                        ("Порт", &mut l.port, false),
-                        (if creating{"Служебная база"}else{"База данных"}, &mut l.database, false),
-                        ("Пользователь", &mut l.user, false),
-                        ("Пароль", &mut l.password, true),
-                    ] {
-                        ui.label(name);
-                        ui.add(
-                            TextEdit::singleline(field)
-                                .password(secret)
-                                .desired_width(240.).min_size(vec2(240.,20.)),
-                        );
-                        ui.end_row();
-                    }
+            ui.set_width(752.);
+            let can_close = idle || !creating;
+            ui.horizontal(|ui| {
+                ui.heading(if creating {
+                    "Создать новую базу PostgreSQL"
+                } else {
+                    "Подключения к базам данных"
                 });
-                ui.checkbox(&mut l.tls, "TLS с проверкой сертификата и имени сервера");
-                if let Some(path)=&l.adapter{
-                    if let Some((_,m))=self.studio.drivers.iter().find(|(p,_)|p==path){
-                        if m.dialect=="mongodb"{
-                            ui.horizontal(|ui|{ui.label("База авторизации");ui.text_edit_singleline(&mut l.auth_source);});
-                            ui.checkbox(&mut l.sample,"Определить типы по первым 50 документам каждой коллекции");
-                            ui.weak("По умолчанию только валидаторы коллекций. Выборка возвращает имена и типы верхнего уровня.");
-                        }
-                        ui.label(RichText::new(path.display().to_string()).small().color(DIM));
-                        ui.colored_label(GOLD,format!("{} получит реквизиты этого подключения и запустится с правами вашей учётной записи.",m.name));
-                        ui.checkbox(&mut self.studio.trusted,"Доверяю этому адаптеру и разрешаю передачу реквизитов");
-                        ready=self.studio.trusted;
-                    }else{ready=false;ui.colored_label(GOLD,"Адаптер недоступен. Подключите его через «Плагины».");}
-                }
-                if creating{
-                    ui.separator();
-                    ui.horizontal(|ui|{ui.label("Имя новой базы");ui.text_edit_singleline(&mut self.studio.database);});
-                    ui.colored_label(GOLD,format!("{}:{}   ·   {} таблиц   ·   нужны права CREATEDB",l.host,l.port,self.model.tables.len()));
-                    ui.label("Существующая база не изменится. При ошибке может остаться пустая новая база.");
-                }
-                if !l.tls {
-                    ui.colored_label(
-                        GOLD,
-                        "Без шифрования. Используйте только в доверенной сети.",
-                    );
-                }
-                }
-                if !self.error.is_empty() {
-                    ui.colored_label(Color32::LIGHT_RED, &self.error);
-                }
-                ui.horizontal(|ui| {
-                    submit |= ui.add_enabled(ready,action(if creating{"Создать БД и таблицы"}else{"Подключиться"})).clicked()
-                        || (ready&&!creating&&!l.sqlite&&l.adapter.is_none()&&ui.input(|i| i.key_pressed(Key::Enter)));
-                    if ui.button("Отмена").clicked() || ui.input(|i| i.key_pressed(Key::Escape))
-                    {
-                        self.dialog = false;
-                        self.error.clear();
-                        l.password.clear();
-                    }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    close = ui
+                        .add_enabled(
+                            can_close,
+                            Button::new(RichText::new("×").size(23.)).min_size(vec2(34., 32.)),
+                        )
+                        .on_hover_text("Закрыть (Esc)")
+                        .on_disabled_hover_text("Дождитесь завершения создания базы")
+                        .clicked()
+                        || (can_close && ui.input(|i| i.key_pressed(Key::Escape)));
                 });
             });
-            if idle && submit && self.dialog {
-                self.error.clear();
-                let login = self.login.clone();
-                self.studio.trusted=false;
-                let job=creating.then(||(self.studio.database.clone(),self.model.clone()));
-                self.login.password.clear();
-                let (tx, rx) = mpsc::channel();
-                self.pending = Some(rx);
-                let c = ctx.clone();
-                std::thread::spawn(move || {
-                    let result=match job{Some((name,model))=>db::create(login,&name,&model),
-                        None if login.sqlite=>crate::sqlite::load(std::path::Path::new(&login.database)),
-                        None if login.adapter.is_some()=>crate::plugins::connect(&login),
-                        None=>db::load(login)};
-                    let _ = tx.send(result);
-                    c.request_repaint();
+            ui.separator();
+            let height = (ctx.screen_rect().height() - 190.).clamp(180., 490.);
+            let mut ready = false;
+            ui.add_enabled_ui(idle, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.allocate_ui_with_layout(
+                        vec2(226., height),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.set_width(226.);
+                            ui.set_height(height);
+                            Frame::NONE
+                                .fill(BG)
+                                .corner_radius(6.)
+                                .inner_margin(12.)
+                                .show(ui, |ui| {
+                                    ui.set_min_size(ui.available_size());
+                                    self.connection_list(ui);
+                                });
+                        },
+                    );
+                    ui.add_space(6.);
+                    ui.vertical(|ui| {
+                        ui.set_width(500.);
+                        ScrollArea::vertical()
+                            .id_salt("connection-settings")
+                            .max_height(height)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                self.connection_settings(ui);
+                                ready = self.connection_fields(ui, creating);
+                            });
+                    });
                 });
+            });
+            ui.separator();
+            if !self.error.is_empty() {
+                ScrollArea::vertical()
+                    .id_salt("connection-error")
+                    .max_height(45.)
+                    .show(ui, |ui| {
+                        ui.colored_label(Color32::LIGHT_RED, &self.error);
+                    });
             }
-            if !idle {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(if creating{"Создание базы и таблиц…"}else{"Чтение схемы…"});
-                    if !creating&&ui.button("Закрыть").clicked() {
-                        self.pending = None;
-                        self.dialog = false;
+            ui.horizontal(|ui| {
+                if idle {
+                    self.profile_actions(ui);
+                    if !self.studio.feedback.is_empty() {
+                        ui.colored_label(MINT, &self.studio.feedback);
                     }
-                });
-            }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let label = if creating {
+                            "Создать БД и таблицы"
+                        } else if self.login.sqlite {
+                            "Открыть файл"
+                        } else {
+                            "Подключиться"
+                        };
+                        submit |= ui.add_enabled(ready, action(label)).clicked()
+                            || (ready
+                                && !creating
+                                && !self.login.sqlite
+                                && self.login.adapter.is_none()
+                                && ui.input(|i| i.key_pressed(Key::Enter))
+                                && !searching);
+                        close |= ui.button("Отмена").clicked();
+                    });
+                } else {
+                    ui.spinner();
+                    ui.label(if creating {
+                        "Создание базы и таблиц…"
+                    } else {
+                        "Чтение схемы…"
+                    });
+                }
             });
         });
+        if close {
+            self.pending = None;
+            self.dialog = false;
+            self.error.clear();
+            self.login.password.clear();
+            self.studio.trusted = false;
+            return;
+        }
+        if idle && submit && self.dialog {
+            self.error.clear();
+            let login = self.login.clone();
+            self.studio.trusted = false;
+            let job = creating.then(|| (self.studio.database.clone(), self.model.clone()));
+            self.login.password.clear();
+            let (tx, rx) = mpsc::channel();
+            self.pending = Some(rx);
+            let c = ctx.clone();
+            std::thread::spawn(move || {
+                let result = match job {
+                    Some((name, model)) => db::create(login, &name, &model),
+                    None if login.sqlite => {
+                        crate::sqlite::load(std::path::Path::new(&login.database))
+                    }
+                    None if login.adapter.is_some() => crate::plugins::connect(&login),
+                    None => db::load(login),
+                };
+                let _ = tx.send(result);
+                c.request_repaint();
+            });
+        }
+    }
+
+    fn connection_fields(&mut self, ui: &mut Ui, creating: bool) -> bool {
+        let l = &mut self.login;
+        let mut ready = true;
+        if l.sqlite {
+            ui.horizontal(|ui| {
+                ui.add(
+                    TextEdit::singleline(&mut l.database)
+                        .desired_width(323.)
+                        .hint_text("Путь к файлу SQLite"),
+                );
+                if ui.button("Выбрать файл…").clicked() {
+                    match crate::exchange::choose_sqlite() {
+                        Ok(Some(p)) => l.database = p.display().to_string(),
+                        Ok(None) => {}
+                        Err(e) => self.error = e,
+                    }
+                }
+            });
+            ui.weak("Файл откроется только для чтения.");
+        } else {
+            Grid::new("fields").spacing([7., 7.]).show(ui, |ui| {
+                for (name, field, secret) in [
+                    ("Сервер", &mut l.host, false),
+                    ("Порт", &mut l.port, false),
+                    (
+                        if creating {
+                            "Служебная база"
+                        } else {
+                            "База данных"
+                        },
+                        &mut l.database,
+                        false,
+                    ),
+                    ("Пользователь", &mut l.user, false),
+                    ("Пароль", &mut l.password, true),
+                ] {
+                    ui.add_sized([121., 24.], Label::new(name).halign(Align::Min));
+                    ui.add(
+                        TextEdit::singleline(field)
+                            .password(secret)
+                            .desired_width(306.)
+                            .min_size(vec2(306., 24.)),
+                    );
+                    ui.end_row();
+                }
+            });
+            ui.checkbox(&mut self.studio.remember, "Запомнить пароль");
+            ui.checkbox(&mut l.tls, "TLS с проверкой сертификата и имени сервера");
+            if let Some(path) = &l.adapter {
+                if let Some((_, m)) = self.studio.drivers.iter().find(|(p, _)| p == path) {
+                    if m.dialect == "mongodb" {
+                        ui.horizontal(|ui| {
+                            ui.label("База авторизации");
+                            ui.text_edit_singleline(&mut l.auth_source);
+                        });
+                        ui.checkbox(
+                            &mut l.sample,
+                            "Определить типы по первым 50 документам каждой коллекции",
+                        );
+                        ui.weak("По умолчанию только валидаторы коллекций. Выборка возвращает имена и типы верхнего уровня.");
+                    }
+                    ui.add(
+                        Label::new(RichText::new(path.display().to_string()).small().color(DIM))
+                            .truncate(),
+                    )
+                    .on_hover_text(path.display().to_string());
+                    ui.colored_label(GOLD,format!("Адаптер {} получит данные подключения и запустится с правами вашей учётной записи.", m.name));
+                    ui.checkbox(
+                        &mut self.studio.trusted,
+                        "Доверяю этому адаптеру и разрешаю передачу реквизитов",
+                    );
+                    ready = self.studio.trusted;
+                } else {
+                    ready = false;
+                    ui.colored_label(GOLD, "Адаптер недоступен. Подключите его через «Плагины».");
+                }
+            }
+            if creating {
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label("Имя новой базы");
+                    ui.text_edit_singleline(&mut self.studio.database);
+                });
+                ui.colored_label(
+                    GOLD,
+                    format!(
+                        "{}:{}   ·   {} таблиц   ·   нужны права CREATEDB",
+                        l.host,
+                        l.port,
+                        self.model.tables.len()
+                    ),
+                );
+                ui.label(
+                    "Существующая база не изменится. При ошибке может остаться пустая новая база.",
+                );
+            }
+            if !l.tls {
+                ui.colored_label(
+                    GOLD,
+                    "Без шифрования. Используйте только в доверенной сети.",
+                );
+            }
+        }
+
+        ready
     }
     fn visible(&self) -> Vec<usize> {
         let mut show: Vec<_> = self
@@ -886,7 +1018,7 @@ impl eframe::App for App {
                     .on_hover_text(&self.title);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(8.);
-                        if ui.add(action("Подключиться")).clicked() {
+                        if ui.add(action("Подключения")).clicked() {
                             self.open_connection(false);
                         }
                         if ui.button("Расставить").clicked() {

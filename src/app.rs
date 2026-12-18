@@ -1,4 +1,5 @@
 use crate::db::{self, Login, Model, Table};
+mod services;
 mod studio;
 use eframe::egui::{self, *};
 use std::{
@@ -6,18 +7,18 @@ use std::{
     sync::mpsc::{self, Receiver},
 };
 use studio::Studio;
-const BG: Color32 = Color32::from_rgb(14, 19, 29);
-const PANEL: Color32 = Color32::from_rgb(22, 29, 42);
-const CARD: Color32 = Color32::from_rgb(28, 37, 53);
-const EDGE: Color32 = Color32::from_rgb(55, 69, 91);
+const BG: Color32 = Color32::from_rgb(12, 17, 27);
+const PANEL: Color32 = Color32::from_rgb(18, 25, 39);
+const CARD: Color32 = Color32::from_rgb(26, 36, 54);
+const EDGE: Color32 = Color32::from_rgb(54, 71, 99);
 const INK: Color32 = Color32::from_rgb(228, 235, 247);
-const DIM: Color32 = Color32::from_rgb(156, 173, 199);
-const MINT: Color32 = Color32::from_rgb(84, 222, 190);
+const DIM: Color32 = Color32::from_rgb(173, 189, 213);
+const MINT: Color32 = Color32::from_rgb(94, 231, 198);
 const BLUE: Color32 = Color32::from_rgb(120, 178, 255);
 const GOLD: Color32 = Color32::from_rgb(249, 198, 99);
 const W: f32 = 282.;
 const H: f32 = 40.;
-const ROW: f32 = 26.;
+const ROW: f32 = 28.;
 fn height(t: &Table) -> f32 {
     H + ROW * t.columns.len() as f32 + 8.
 }
@@ -33,9 +34,46 @@ fn action(label: &str) -> Button<'_> {
         .fill(MINT)
         .min_size(vec2(126., 32.))
 }
+fn table_icon(p: &Painter, center: Pos2, z: f32, tint: Color32) {
+    let rect = Rect::from_center_size(center, vec2(16., 14.) * z);
+    let stroke = Stroke::new(1.4 * z, tint);
+    p.rect_stroke(rect, 2., stroke, StrokeKind::Inside);
+    p.line_segment(
+        [
+            rect.left_top() + vec2(0., 5.) * z,
+            rect.right_top() + vec2(0., 5.) * z,
+        ],
+        stroke,
+    );
+    p.line_segment(
+        [
+            rect.left_top() + vec2(6., 5.) * z,
+            rect.left_bottom() + vec2(6., 0.) * z,
+        ],
+        stroke,
+    );
+}
+fn brand(ui: &mut Ui) {
+    let (r, _) = ui.allocate_exact_size(vec2(34., 34.), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(r, 9., MINT);
+    let center = r.center();
+    for sign in [-1., 1.] {
+        let a = center + vec2(6., -7.) * sign;
+        p.rect_filled(Rect::from_center_size(a, vec2(11., 8.)), 2., BG);
+        p.line_segment([a, center + vec2(6., 0.) * sign], Stroke::new(2., BG));
+    }
+    p.line_segment(
+        [center - vec2(7., 0.), center + vec2(7., 0.)],
+        Stroke::new(2., BG),
+    );
+}
 pub struct App {
     marks: std::collections::HashMap<(usize, Option<usize>), Color32>,
+    services: services::Workspace,
     studio: Studio,
+    tools_open: bool,
+    collapsed: bool,
     fields_tab: bool,
     model: Model,
     login: Login,
@@ -51,6 +89,8 @@ pub struct App {
     pan: Vec2,
     zoom: f32,
     layout: bool,
+    canvas_size: Vec2,
+    auto_fit: bool,
     fit: bool,
     focus: Option<usize>,
 }
@@ -58,7 +98,10 @@ impl Default for App {
     fn default() -> Self {
         Self {
             marks: Default::default(),
+            services: Default::default(),
             studio: Studio::default(),
+            tools_open: false,
+            collapsed: false,
             fields_tab: false,
             model: db::demo(),
             login: Login::default(),
@@ -74,6 +117,8 @@ impl Default for App {
             pan: Vec2::ZERO,
             zoom: 1.,
             layout: true,
+            canvas_size: Vec2::ZERO,
+            auto_fit: true,
             fit: true,
             focus: None,
         }
@@ -91,9 +136,27 @@ impl App {
         v.widgets.inactive.bg_fill = EDGE;
         v.widgets.inactive.weak_bg_fill = CARD;
         v.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, EDGE);
+        v.widgets.hovered.weak_bg_fill = Color32::from_rgb(46, 65, 92);
+        v.widgets.hovered.bg_stroke = Stroke::new(1., BLUE);
+        v.widgets.active.weak_bg_fill = Color32::from_rgb(31, 79, 84);
+        v.widgets.active.bg_stroke = Stroke::new(1., MINT);
+        v.hyperlink_color = MINT;
+        v.interact_cursor = Some(CursorIcon::PointingHand);
+        for style in [
+            &mut v.widgets.inactive,
+            &mut v.widgets.hovered,
+            &mut v.widgets.active,
+            &mut v.widgets.open,
+        ] {
+            style.corner_radius = CornerRadius::same(6);
+        }
         cc.egui_ctx.set_visuals(v);
         cc.egui_ctx.style_mut(|s| {
-            s.spacing.button_padding = vec2(10., 7.);
+            s.spacing.button_padding = vec2(11., 7.);
+            s.text_styles
+                .insert(TextStyle::Button, FontId::proportional(14.));
+            s.text_styles
+                .insert(TextStyle::Small, FontId::proportional(12.));
             s.spacing.item_spacing = vec2(7., 7.);
             s.text_styles
                 .insert(TextStyle::Body, FontId::proportional(14.));
@@ -428,15 +491,17 @@ impl App {
     }
     fn sidebar(&mut self, ui: &mut Ui) {
         ui.set_width(278.);
-        ui.label(
-            RichText::new(format!(
-                "СХЕМА   /   {}",
-                self.model.dialect.to_ascii_uppercase()
-            ))
-            .small()
-            .color(DIM)
-            .strong(),
-        );
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("База данных").size(17.).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(self.model.dialect.to_uppercase())
+                        .size(12.)
+                        .color(MINT),
+                );
+            });
+        });
+        ui.add_space(3.);
         let old = self.schema.clone();
         ComboBox::from_id_salt("schema")
             .width(274.)
@@ -456,11 +521,33 @@ impl App {
         if old != self.schema {
             self.reset();
         }
-        ui.add(
-            TextEdit::singleline(&mut self.query)
-                .hint_text("Поиск таблицы или поля")
-                .desired_width(266.),
-        );
+        let mut jump = false;
+        ui.horizontal(|ui| {
+            let clear = !self.query.is_empty();
+            let search = ui.add(
+                TextEdit::singleline(&mut self.query)
+                    .id(Id::new("table-search"))
+                    .hint_text("Таблица или поле    ·    Ctrl+F")
+                    .min_size(vec2(0., 26.))
+                    .desired_width(if clear { 228. } else { 266. }),
+            );
+            jump = search.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if clear && ui.button("×").on_hover_text("Очистить поиск").clicked() {
+                self.query.clear();
+            }
+        });
+        if ui
+            .add_enabled(
+                self.selected.is_some(),
+                Checkbox::new(&mut self.neighbors, "Только связанные таблицы"),
+            )
+            .on_disabled_hover_text("Сначала выберите таблицу")
+            .changed()
+        {
+            self.layout = true;
+            self.fit = true;
+        }
+        ui.add_space(5.);
         let q = self.query.trim().to_lowercase();
         let ids = self.visible();
         let matches: Vec<_> = ids
@@ -476,6 +563,13 @@ impl App {
                     })
             })
             .collect();
+        if jump && let Some(&id) = matches.first() {
+            self.selected = Some(id);
+            self.focus = Some(id);
+            if self.neighbors {
+                self.layout = true;
+            }
+        }
         ui.label(
             RichText::new(format!("ТАБЛИЦЫ   {} / {}", matches.len(), ids.len()))
                 .small()
@@ -489,16 +583,54 @@ impl App {
             } else {
                 available
             })
-            .auto_shrink([false, true])
+            .auto_shrink([false, false])
             .show(ui, |ui| {
+                if matches.is_empty() {
+                    ui.colored_label(DIM, "Таблицы не найдены");
+                }
                 for i in matches {
                     let t = &self.model.tables[i];
-                    if ui
-                        .add_sized(
-                            [262., 27.],
-                            SelectableLabel::new(self.selected == Some(i), short(&t.label(), 28)),
-                        )
-                        .on_hover_text(t.label())
+                    let active = self.selected == Some(i);
+                    let (r, resp) = ui.allocate_exact_size(vec2(258., 33.), Sense::click());
+                    let tint = if active { MINT } else { DIM };
+                    let p = ui.painter();
+                    if active || resp.hovered() {
+                        p.rect_filled(
+                            r,
+                            6.,
+                            if active {
+                                Color32::from_rgb(27, 68, 72)
+                            } else {
+                                CARD
+                            },
+                        );
+                    }
+                    if resp.has_focus() {
+                        p.rect_stroke(r, 6., Stroke::new(1., MINT), StrokeKind::Inside);
+                    }
+                    table_icon(p, r.left_center() + vec2(15., 0.), 1., tint);
+                    let label = t.label();
+                    resp.widget_info(|| {
+                        WidgetInfo::selected(WidgetType::SelectableLabel, true, active, &label)
+                    });
+                    p.with_clip_rect(ui.clip_rect().intersect(r.shrink2(vec2(32., 0.))))
+                        .text(
+                            r.left_center() + vec2(32., 0.),
+                            Align2::LEFT_CENTER,
+                            short(&label, 25),
+                            FontId::proportional(14.),
+                            if active { MINT } else { INK },
+                        );
+                    p.text(
+                        r.right_center() - vec2(9., 0.),
+                        Align2::RIGHT_CENTER,
+                        t.columns.len().to_string(),
+                        FontId::monospace(12.),
+                        tint,
+                    );
+                    if resp
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text(format!("{} · полей: {}", label, t.columns.len()))
                         .clicked()
                     {
                         self.selected = Some(i);
@@ -530,13 +662,6 @@ impl App {
                     }
                 });
             });
-            if ui
-                .checkbox(&mut self.neighbors, "Только связанные таблицы")
-                .changed()
-            {
-                self.layout = true;
-                self.fit = true;
-            }
             let count = self
                 .model
                 .links
@@ -719,6 +844,10 @@ impl App {
         self.layout = false;
     }
     fn scale(&mut self, by: f32, point: Vec2) {
+        if by == 1. {
+            return;
+        }
+        self.auto_fit = false;
         let next = (self.zoom * by).clamp(0.015, 2.6);
         self.pan = point - (point - self.pan) * (next / self.zoom);
         self.zoom = next;
@@ -737,7 +866,7 @@ impl App {
                 area.center(),
                 Align2::CENTER_CENTER,
                 if self.studio.design {
-                    "Добавьте первую таблицу кнопкой «+ Таблица»"
+                    "Откройте «Инструменты» и нажмите «+ Таблица»"
                 } else {
                     "Нет доступных таблиц. Проверьте базу и права доступа."
                 },
@@ -746,7 +875,12 @@ impl App {
             );
             return;
         }
+        if self.auto_fit && self.canvas_size != area.size() {
+            self.fit = true;
+        }
+        self.canvas_size = area.size();
         if self.fit {
+            self.auto_fit = true;
             let mut bounds = Rect::NOTHING;
             for &i in &ids {
                 bounds = bounds.union(Rect::from_min_size(
@@ -761,6 +895,7 @@ impl App {
             self.fit = false;
         }
         if let Some(i) = self.focus.take() {
+            self.auto_fit = false;
             self.zoom = self.zoom.max(0.9);
             self.pan = center
                 - (self.positions[i] + vec2(W, height(&self.model.tables[i]).min(400.)) * 0.5)
@@ -768,6 +903,7 @@ impl App {
         }
         let bg = ui.interact(area, Id::new("pan"), Sense::click_and_drag());
         if bg.dragged() {
+            self.auto_fit = false;
             self.pan += bg.drag_delta();
         }
         if bg.clicked() {
@@ -893,6 +1029,7 @@ impl App {
                 Stroke::NONE,
             ));
         }
+        let query = self.query.trim().to_lowercase();
         for i in ids {
             let r = boxes[i];
             if !r.intersects(area) {
@@ -900,11 +1037,22 @@ impl App {
             }
             let t = &self.model.tables[i];
             let selected = self.selected == Some(i);
-            let border =
+            let hit = !query.is_empty()
+                && (t.label().to_lowercase().contains(&query)
+                    || t.comment.to_lowercase().contains(&query)
+                    || t.columns.iter().any(|c| {
+                        c.name.to_lowercase().contains(&query)
+                            || c.comment.to_lowercase().contains(&query)
+                    }));
+            let border = if hit {
+                GOLD
+            } else {
                 self.marks
                     .get(&(i, None))
                     .copied()
-                    .unwrap_or(if selected { MINT } else { EDGE });
+                    .unwrap_or(if selected { MINT } else { EDGE })
+            };
+            p.rect_filled(r.translate(vec2(0., 4.)), 8., Color32::from_black_alpha(58));
             p.rect_filled(r, 7., CARD);
             p.rect_filled(
                 Rect::from_min_size(r.min, vec2(r.width(), H * z)),
@@ -917,13 +1065,13 @@ impl App {
                 if selected {
                     Color32::from_rgb(28, 76, 80)
                 } else {
-                    Color32::from_rgb(39, 53, 75)
+                    Color32::from_rgb(36, 51, 77)
                 },
             );
             p.rect_stroke(
                 r,
                 7.,
-                Stroke::new(if selected { 2_f32 } else { 1_f32 }, border),
+                Stroke::new(if selected || hit { 2_f32 } else { 1_f32 }, border),
                 StrokeKind::Inside,
             );
             if z < 0.16 {
@@ -946,14 +1094,20 @@ impl App {
                         c,
                     );
                 };
+            table_icon(
+                &p,
+                r.min + vec2(20., 20.) * z,
+                z,
+                if selected { MINT } else { BLUE },
+            );
             text(
-                13.,
+                37.,
                 20.,
                 &short(&t.label(), 30),
                 16.,
                 self.marks.get(&(i, None)).copied().unwrap_or(INK),
                 Align2::LEFT_CENTER,
-                W - 26.,
+                W - 47.,
             );
             if z < 0.32 {
                 continue;
@@ -966,7 +1120,42 @@ impl App {
                 if r.top() + (y - ROW) * z > area.bottom() {
                     break;
                 }
+                if hit
+                    && (c.name.to_lowercase().contains(&query)
+                        || c.comment.to_lowercase().contains(&query))
+                {
+                    p.rect_filled(
+                        Rect::from_min_size(
+                            r.min + vec2(2., y - ROW / 2.) * z,
+                            vec2(W - 4., ROW) * z,
+                        ),
+                        0.,
+                        Color32::from_rgba_unmultiplied(249, 198, 99, 35),
+                    );
+                }
+                if j > 0 {
+                    p.line_segment(
+                        [
+                            r.min + vec2(9., y - ROW / 2.) * z,
+                            r.min + vec2(W - 9., y - ROW / 2.) * z,
+                        ],
+                        Stroke::new(0.6, Color32::from_white_alpha(20)),
+                    );
+                }
                 if c.pk || c.fk {
+                    let badge = Rect::from_center_size(
+                        r.min + vec2(if c.pk && c.fk { 24. } else { 18. }, y) * z,
+                        vec2(if c.pk && c.fk { 42. } else { 27. }, 18.) * z,
+                    );
+                    p.rect_filled(
+                        badge,
+                        4.,
+                        if c.pk {
+                            Color32::from_rgb(69, 55, 39)
+                        } else {
+                            Color32::from_rgb(32, 56, 89)
+                        },
+                    );
                     text(
                         10.,
                         y,
@@ -1007,6 +1196,13 @@ impl App {
 }
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        if self.services.open {
+            self.services.show(ctx, &self.model);
+            if self.studio.closing || ctx.input(|i| i.viewport().close_requested()) {
+                self.studio_dialogs(ctx);
+            }
+            return;
+        }
         if self.compare_screen(ctx) {
             if self.studio.closing || ctx.input(|i| i.viewport().close_requested()) {
                 self.studio_dialogs(ctx);
@@ -1014,32 +1210,112 @@ impl eframe::App for App {
             return;
         }
         let mut by = 1.;
+        if !self.dialog
+            && !ctx.memory(|m| m.top_modal_layer().is_some())
+            && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F))
+        {
+            self.collapsed = false;
+            ctx.memory_mut(|m| m.request_focus(Id::new("table-search")));
+        }
         TopBottomPanel::top("top")
-            .exact_height(62.)
+            .exact_height(60.)
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
-                    ui.add_space(10.);
-                    ui.label(RichText::new("Schema").size(22.).strong().color(MINT));
-                    ui.label(RichText::new("Studio").size(22.).strong());
-                    ui.label(
-                        RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
-                            .color(MINT)
-                            .size(13.),
-                    );
-                    ui.add_space(14.);
+                    ui.add_space(9.);
+                    brand(ui);
+                    ui.label(RichText::new("Schema Studio").size(21.).strong());
+                    ui.colored_label(MINT, concat!("v", env!("CARGO_PKG_VERSION")));
+                    ui.add_space(9.);
+                    ui.separator();
                     ui.label(
                         RichText::new(short(
                             &self.title,
-                            if ui.available_width() < 800. { 16 } else { 29 },
+                            if ui.available_width() < 780. { 19 } else { 36 },
                         ))
                         .color(DIM),
                     )
                     .on_hover_text(&self.title);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.add_space(8.);
-                        if ui.add(action("Подключения")).clicked() {
-                            self.open_connection(false);
+                        ui.add_space(9.);
+                        let label = if self.studio.dirty {
+                            "Инструменты  *     "
+                        } else {
+                            "Инструменты      "
+                        };
+                        let response = ui
+                            .add_sized([158., 35.], action(label))
+                            .on_hover_text("Меню команд  ·  Ctrl+K");
+                        let center = response.rect.right_center() - vec2(16., 0.);
+                        let y = if self.tools_open { -2.5 } else { 2.5 };
+                        ui.painter().add(Shape::line(
+                            vec![
+                                center + vec2(-5., -y),
+                                center + vec2(0., y),
+                                center + vec2(5., -y),
+                            ],
+                            Stroke::new(1.7, BG),
+                        ));
+                        if response.clicked()
+                            || (!self.dialog
+                                && !ctx.memory(|m| m.top_modal_layer().is_some())
+                                && ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::K)))
+                        {
+                            self.tools_open = !self.tools_open;
                         }
+                        if ui
+                            .add_enabled(
+                                self.pending.is_none(),
+                                Button::new(if self.services.dirty {
+                                    "Карта сервисов *"
+                                } else {
+                                    "Карта сервисов"
+                                }),
+                            )
+                            .on_hover_text("Объединить схемы нескольких микросервисов")
+                            .clicked()
+                        {
+                            self.services.open = true;
+                            self.tools_open = false;
+                        }
+                        if !self.studio.note.is_empty() {
+                            ui.add(
+                                Label::new(RichText::new(&self.studio.note).color(GOLD)).truncate(),
+                            )
+                            .on_hover_text(&self.studio.note);
+                        }
+                    });
+                });
+            });
+        self.toolbar(ctx);
+        TopBottomPanel::bottom("footer")
+            .exact_height(44.)
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.add_space(8.);
+                    if ui
+                        .button(if self.collapsed {
+                            "Показать таблицы"
+                        } else {
+                            "Скрыть таблицы"
+                        })
+                        .clicked()
+                    {
+                        self.collapsed = !self.collapsed;
+                        self.fit = true;
+                    }
+                    ui.label(format!(
+                        "Таблиц: {}   ·   Связей: {}",
+                        self.model.tables.len(),
+                        self.model.links.len()
+                    ));
+                    if ui.available_width() > 770. {
+                        ui.colored_label(GOLD, "PK");
+                        ui.label("Первичный ключ");
+                        ui.colored_label(BLUE, "FK");
+                        ui.label("Внешний ключ");
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_space(8.);
                         if ui.button("Расставить").clicked() {
                             if self.visible().len() == self.model.tables.len() {
                                 self.model.positions.clear();
@@ -1051,33 +1327,22 @@ impl eframe::App for App {
                         if ui.button("Вписать").clicked() {
                             self.fit = true;
                         }
-                        if ui.button(" + ").clicked() {
+                        if ui.button(" + ").on_hover_text("Увеличить").clicked() {
                             by = 1.2;
                         }
                         ui.label(format!("{:.0}%", self.zoom * 100.));
-                        if ui.button(" − ").clicked() {
+                        if ui.button(" − ").on_hover_text("Уменьшить").clicked() {
                             by = 1. / 1.2;
                         }
                     });
                 });
             });
-        self.toolbar(ctx);
-        TopBottomPanel::bottom("footer")
-            .exact_height(32.)
-            .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.colored_label(GOLD, "PK");
-                    ui.label("Первичный ключ");
-                    ui.colored_label(BLUE, "FK");
-                    ui.label("Внешний ключ");
-                    ui.separator();
-                    ui.colored_label(DIM, "Колесо — масштаб   ·   Перетаскивайте фон и таблицы");
-                });
-            });
-        SidePanel::left("side")
-            .resizable(false)
-            .frame(Frame::new().fill(PANEL).inner_margin(14))
-            .show(ctx, |ui| self.sidebar(ui));
+        if !self.collapsed {
+            SidePanel::left("side")
+                .resizable(false)
+                .frame(Frame::new().fill(PANEL).inner_margin(14))
+                .show(ctx, |ui| self.sidebar(ui));
+        }
         CentralPanel::default()
             .frame(Frame::NONE)
             .show(ctx, |ui| self.canvas(ui, by));
@@ -1129,4 +1394,42 @@ fn submit_form() {
     }
     assert!(!app.dialog, "{}", app.error);
     assert_eq!(app.model.tables.len(), 3);
+}
+
+#[test]
+fn sidebar_controls_stay_put_when_filtering() {
+    let ctx = Context::default();
+    let mut app = App {
+        selected: Some(0),
+        ..Default::default()
+    };
+    let frame = |app: &mut App| {
+        let output = ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 740.))),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| app.sidebar(ui));
+            },
+        );
+        let y = |label: &str| {
+            output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text() == label => Some(t.pos.y),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("Missing {label}"))
+        };
+        (y("Только связанные таблицы"), y("Комментарии"))
+    };
+    frame(&mut app);
+    let initial = frame(&mut app);
+    app.neighbors = true;
+    assert_eq!(app.visible().len(), 2);
+    assert_eq!(initial, frame(&mut app));
+    app.query = "unknown".into();
+    assert_eq!(initial, frame(&mut app));
 }

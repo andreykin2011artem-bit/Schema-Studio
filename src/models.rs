@@ -313,3 +313,31 @@ pub fn load(path: &Path) -> Result<Imported, String> {
     }
     catalog.resolve()
 }
+
+pub fn shop_demo() -> Result<Imported, String> {
+    let source = include_str!("../examples/shop_v2.py");
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_python::LANGUAGE.into())
+        .map_err(|e| e.to_string())?;
+    let tree = parser
+        .parse(source, None)
+        .ok_or("Не удалось разобрать пример моделей")?;
+    let mut catalog = Catalog::default();
+    python::read(
+        &mut catalog,
+        Path::new("shop_v2.py"),
+        Item {
+            node: tree.root_node(),
+            source,
+        },
+    );
+    catalog.resolve()
+}
+
+#[test]
+fn bundled_demo_loads_without_external_files() {
+    let sample = shop_demo().expect("embedded model example");
+    assert_eq!(sample.model.tables.len(), 7);
+    assert!(!sample.model.links.is_empty());
+}

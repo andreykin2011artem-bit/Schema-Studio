@@ -1,29 +1,19 @@
-# Run from a checkout with Rust MSVC and Node.js in PATH.
+# Build the standalone 64-bit Windows release executable.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 try {
-    $version = ((Get-Content Cargo.toml | Select-String '^version = "([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value)
-    if (-not $version) { throw 'Missing version' }
+    $versionLine = Get-Content Cargo.toml | Select-String '^version = "([0-9]+\.[0-9]+\.[0-9]+)"$' | Select-Object -First 1
+    if (-not $versionLine) { throw 'Missing or invalid release version' }
+    $version = $versionLine.Matches[0].Groups[1].Value
     cargo build --release --locked
-    if ($LASTEXITCODE) { throw 'Rust build failed' }
-    $name = "Schema-Studio-$version"
-    $dir = Join-Path $root "dist/$name"
-    $null = New-Item -ItemType Directory -Force "$dir/plugins", "$dir/docs"
-    Copy-Item -LiteralPath "target/release/schema-studio.exe" -Destination "$dir/$name.exe"
-    Copy-Item -LiteralPath README.md,CONTRIBUTING.md,LICENSE -Destination $dir
-    Copy-Item -Path docs/*.md,docs/*.svg,docs/*.png,docs/*.mp4,docs/*.gif -Destination "$dir/docs"
-    Copy-Item -LiteralPath examples -Destination $dir -Recurse -Force
-    Copy-Item -LiteralPath plugins/package.json,plugins/package-lock.json -Destination "$dir/plugins"
-    foreach ($folder in 'mysql','mongodb','sequelize','typescript','migration-report') {
-        $null = New-Item -ItemType Directory -Force "$dir/plugins/$folder"
-        Get-ChildItem -LiteralPath "plugins/$folder" -File | Where-Object { $_.Extension -in '.json','.cjs' } | Copy-Item -Destination "$dir/plugins/$folder"
-    }
-    npm.cmd ci --prefix "$dir/plugins" --ignore-scripts --no-audit --no-fund
-    if ($LASTEXITCODE) { throw 'Plugin dependency install failed' }
-    tar.exe -a -cf "dist/$name-windows-x64.zip" -C dist $name
-    if ($LASTEXITCODE) { throw 'Archive failed' }
-    Get-FileHash "dist/$name-windows-x64.zip"
+    if ($LASTEXITCODE -ne 0) { throw 'Rust build failed' }
+    $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { 'target' }
+    $binary = Join-Path $target 'release/schema-studio.exe'
+    $null = New-Item -ItemType Directory -Force (Join-Path $root 'dist')
+    $output = Join-Path $root "dist/Schema-Studio-$version-windows-x64.exe"
+    Copy-Item -LiteralPath $binary -Destination $output
+    Get-FileHash -LiteralPath $output -Algorithm SHA256
 } finally {
     Pop-Location
 }

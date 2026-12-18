@@ -13,7 +13,7 @@ cargo test --release --locked
 cargo test --release --locked plugins::tests::node_plugins -- --ignored
 ```
 
-Для сборки Windows-архива с зависимостями внешних адаптеров выполните `.\scripts\package.ps1`. Результат появится в `dist`. В Linux запустите `bash scripts/package-linux.sh`. GitHub Actions проверяет обе платформы и собирает архивы без автоматической публикации релиза.
+Для сборки отдельного файла Windows x64 запустите `.\scripts\package.ps1`, а в Linux x86-64 — `bash scripts/package-linux.sh`. Готовые файлы появляются в `dist`. GitHub Actions собирает бинарники без автоматической публикации. При подготовке GitHub Release прикладывайте сами файлы из `dist`, а не ZIP-контейнеры артефактов Actions.
 
 ## Интегционные тесты
 

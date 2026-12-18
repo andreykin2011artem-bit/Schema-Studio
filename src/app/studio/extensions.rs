@@ -14,7 +14,7 @@ pub(super) struct Panel {
     active: String,
 }
 impl App {
-    pub(super) fn open_plugins(&mut self) {
+    pub(in crate::app) fn open_plugins(&mut self) {
         self.refresh_library();
         self.studio.extensions = Panel {
             open: true,

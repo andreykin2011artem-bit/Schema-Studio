@@ -54,7 +54,7 @@ pub(super) struct Panel {
 }
 
 impl App {
-    pub(super) fn compare_open(&mut self, code: bool) {
+    pub(in crate::app) fn compare_open(&mut self, code: bool) {
         self.refresh_library();
         let plugins = self
             .studio
@@ -192,7 +192,7 @@ impl App {
                     if panel.pg {
                         ui.selectable_value(&mut panel.preview, true, "Миграция");
                     } else {
-                        ui.weak("Для этих источников доступно только сравнение");
+                        ui.colored_label(DIM, "Для этих источников доступно только сравнение");
                     }
                     ui.separator();
                     for (mark, name) in [
@@ -232,18 +232,18 @@ impl App {
         }
         if panel.target.is_none() {
             CentralPanel::default().show(ctx,|ui|{
-                ui.add_space(16.);
+                ui.add_space(((ui.available_height()-460.)*0.3).max(12.));
                 ui.horizontal(|ui|{
                     ui.add_space(((ui.available_width()-690.)/2.).max(0.));
                     ui.vertical(|ui|{
                         ui.set_width(660.);
-                        ui.heading("С чем сравнить открытую схему?");
-                        ui.weak("Выберите вторую версию схемы. Сравнение не изменяет базу данных.");
+                        ui.colored_label(MINT,"ИСТОЧНИК ДАННЫХ");ui.label(RichText::new("С чем сравнить открытую схему?").size(24.).strong());
+                        ui.colored_label(DIM,"Выберите вторую версию схемы. Сравнение не изменяет базу данных.");
                         ui.add_space(10.);
                         ui.add_enabled_ui(panel.loading.is_none(),|ui|{
                             ui.horizontal(|ui|{
-                                if ui.button("Другая база…").clicked(){self.open_connection_mode(false,true);}
-                                if ui.button("Файл .pgmap или .sql…").clicked(){
+                                if ui.add_sized([163.,38.],Button::new("Другая база…")).clicked(){self.open_connection_mode(false,true);}
+                                if ui.add_sized([198.,38.],Button::new("Файл .pgmap или .sql…")).clicked(){
                                     match exchange::choose(false).and_then(|path|path.map(|p|exchange::load(&p).map(|(n,m,skip)|{
                                         let mut s=Source::new(if n.is_empty(){p.file_stem().unwrap_or_default().to_string_lossy().into()}else{n},m);
                                         if skip>0{s.warnings.push(format!("SQL: пропущено команд или параметров: {skip}"));}
@@ -253,27 +253,35 @@ impl App {
                                     }
                                 }
                                 ui.menu_button("Проект из библиотеки",|ui|{
-                                    if self.studio.library.projects.is_empty(){ui.weak("Нет сохранённых проектов");}
+                                    if self.studio.library.projects.is_empty(){ui.colored_label(DIM,"Нет сохранённых проектов");}
                                     for (name,m) in &self.studio.library.projects{
                                         if ui.button(name).clicked(){panel.load(Source::new(name.clone(),m.clone()));ui.close_menu();}
                                     }
                                 });
                             });
-                            if self.title=="Демонстрация" && let Some(example)=std::env::current_exe().ok().and_then(|p|p.parent().map(|d|d.join("examples/shop_v2.py"))).filter(|p|p.is_file())
-                                && ui.link("Пример из комплекта · сравнить магазин с новой версией моделей").clicked(){
-                                    panel.read_code(example,ctx);
-                                }
+                            if self.title=="Демонстрация"
+                                && ui.link("Пример из комплекта · сравнить магазин с новой версией моделей").clicked() {
+                                    match models::shop_demo() {
+                                        Ok(sample) => panel.load(Source {
+                                            name: "Магазин · новые модели".into(),
+                                            model: sample.model,
+                                            warnings: sample.warnings,
+                                            code: None,
+                                        }),
+                                        Err(error) => panel.message = error,
+                                    }
+                            }
                             ui.add_space(14.);
-                            Frame::new().fill(CARD).inner_margin(16.).corner_radius(8.).show(ui,|ui|{
+                            Frame::new().fill(CARD).stroke(Stroke::new(1.,EDGE)).inner_margin(18.).corner_radius(10.).show(ui,|ui|{
                                 ui.set_width(620.);
-                                ui.strong("Django  ·  SQLAlchemy  ·  Prisma");
+                                ui.label(RichText::new("Модели из кода").size(18.).strong());ui.colored_label(BLUE,"Django   /   SQLAlchemy   /   Prisma");
                                 ui.label("Укажите путь к папке проекта или выберите файл .py или .prisma.");
                                 ui.horizontal(|ui|{
                                     ui.add(TextEdit::singleline(&mut panel.code_path).desired_width(465.).hint_text("Путь к файлу или папке"));
                                     if ui.button("Обзор…").clicked(){match exchange::choose_models(){Ok(Some(p))=>panel.code_path=p.display().to_string(),Ok(None)=>{},Err(e)=>panel.message=e}}
                                 });
                                 ui.checkbox(&mut panel.folder,"Включить остальные модели из папки выбранного файла");
-                                ui.weak("Анализ выполняется локально. Код проекта не запускается.");
+                                ui.colored_label(DIM,"Код проекта не запускается. Все файлы обрабатываются локально.");
                                 if ui.add_enabled(!panel.code_path.trim().is_empty(),action("Прочитать модели")).clicked(){
                                     let mut path=PathBuf::from(panel.code_path.trim().trim_matches('"'));
                                     if panel.folder && path.is_file(){path.pop();}
@@ -282,7 +290,7 @@ impl App {
                             });
                         });
                         if panel.loading.is_some(){ui.spinner();}
-                        ui.weak("После сравнения нажмите «Открыть как проект», чтобы отредактировать вторую схему.");
+                        ui.colored_label(DIM,"После сравнения нажмите «Открыть как проект», чтобы отредактировать вторую схему.");
                     });
                 });
             });
@@ -440,7 +448,7 @@ impl Panel {
                 }
             });
             ui.colored_label(GOLD,"Черновик. Проверьте зависимости, имена ограничений и данные. Переименование выглядит как удаление и добавление. SQL не выполняется.");
-            if self.format!=0{ui.weak("Вставьте в миграцию проекта. Зависимости, состояние ORM и откат настройте вручную.");}
+            if self.format!=0{ui.colored_label(DIM,"Вставьте в миграцию проекта. Зависимости, состояние ORM и откат настройте вручную.");}
             if self.plugin_job.is_some(){ui.spinner();return;}
             let statements=compare::statements(&self.changes);
             let mut code=compare::migration(&self.changes,self.format);

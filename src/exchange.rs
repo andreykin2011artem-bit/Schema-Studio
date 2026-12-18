@@ -87,7 +87,10 @@ pub fn save(path: &Path, name: &str, m: &Model) -> Result<(), String> {
         name: name.into(),
         schema: m.clone(),
     };
-    let bytes = serde_json::to_vec_pretty(&doc).map_err(|e| e.to_string())?;
+    save_json(path, &doc)
+}
+pub fn save_json(path: &Path, doc: &impl Serialize) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(doc).map_err(|e| e.to_string())?;
     if bytes.len() as u64 > LIMIT {
         return Err("Размер схемы превышает 32 МБ".into());
     }
@@ -101,6 +104,10 @@ pub fn save(path: &Path, name: &str, m: &Model) -> Result<(), String> {
     })
 }
 pub fn load(path: &Path) -> Result<(String, Model, usize), String> {
+    let bytes = read_bytes(path)?;
+    parse_schema(path, &bytes)
+}
+pub fn read_bytes(path: &Path) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     File::open(path)
         .and_then(|f| f.take(LIMIT + 1).read_to_end(&mut bytes))
@@ -108,16 +115,19 @@ pub fn load(path: &Path) -> Result<(String, Model, usize), String> {
     if bytes.len() as u64 > LIMIT {
         return Err("Размер файла превышает 32 МБ".into());
     }
+    Ok(bytes)
+}
+fn parse_schema(path: &Path, bytes: &[u8]) -> Result<(String, Model, usize), String> {
     if path
         .extension()
         .is_some_and(|x| x.eq_ignore_ascii_case("sql"))
     {
-        let text = std::str::from_utf8(&bytes).map_err(|_| "Сохраните SQL в кодировке UTF-8")?;
+        let text = std::str::from_utf8(bytes).map_err(|_| "Сохраните SQL в кодировке UTF-8")?;
         let (model, skipped) = crate::ddl::parse(text)?;
         validate(&model)?;
         return Ok((String::new(), model, skipped));
     }
-    let mut doc: Document = serde_json::from_slice(&bytes).map_err(|e| {
+    let mut doc: Document = serde_json::from_slice(bytes).map_err(|e| {
         format!(
             "Не удалось прочитать схему. Строка {}, столбец {}.",
             e.line(),
@@ -133,17 +143,20 @@ pub fn load(path: &Path) -> Result<(String, Model, usize), String> {
     }
     Ok((doc.name, doc.schema, 0))
 }
+pub fn choose_map(save: bool) -> Result<Option<PathBuf>, String> {
+    choose_file(save, false, false, false, true)
+}
 pub fn choose(save: bool) -> Result<Option<PathBuf>, String> {
-    choose_file(save, false, false, false)
+    choose_file(save, false, false, false, false)
 }
 pub fn choose_plugin() -> Result<Option<PathBuf>, String> {
-    choose_file(false, true, false, false)
+    choose_file(false, true, false, false, false)
 }
 pub fn choose_sqlite() -> Result<Option<PathBuf>, String> {
-    choose_file(false, false, true, false)
+    choose_file(false, false, true, false, false)
 }
 pub fn choose_models() -> Result<Option<PathBuf>, String> {
-    choose_file(false, false, false, true)
+    choose_file(false, false, false, true, false)
 }
 #[cfg(target_os = "linux")]
 fn choose_file(
@@ -151,8 +164,26 @@ fn choose_file(
     plugin: bool,
     sqlite: bool,
     code: bool,
+    map: bool,
 ) -> Result<Option<PathBuf>, String> {
     let dialog = rfd::FileDialog::new();
+    if map {
+        let dialog = dialog
+            .set_title("Карта микросервисов")
+            .add_filter("Schema Studio", &["ssmap"]);
+        let path = if save {
+            dialog.set_file_name("services.ssmap").save_file()
+        } else {
+            dialog.pick_file()
+        };
+        if path.as_ref().is_some_and(|p| {
+            !p.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("ssmap"))
+        }) {
+            return Err("Используйте расширение .ssmap".into());
+        }
+        return Ok(path);
+    }
     if save {
         let Some(path) = dialog
             .set_title("Поделиться схемой")
@@ -196,21 +227,31 @@ fn choose_file(
     plugin: bool,
     sqlite: bool,
     code: bool,
+    map: bool,
 ) -> Result<Option<PathBuf>, String> {
     let mut buf = vec![0u16; 32768];
     if save {
-        for (slot, c) in buf.iter_mut().zip("schema.pgmap".encode_utf16()) {
+        for (slot, c) in buf.iter_mut().zip(
+            (if map {
+                "services.ssmap"
+            } else {
+                "schema.pgmap"
+            })
+            .encode_utf16(),
+        ) {
             *slot = c
         }
     }
-    let filter: Vec<u16> = if code {"Модели проекта\0*.py;*.prisma\0\0"}else if sqlite{"SQLite\0*.db;*.sqlite;*.sqlite3;*.db3\0Все файлы\0*.*\0\0"}else if plugin{"Манифест плагина (plugin.json)\0plugin.json\0\0"}else if save {
+    let filter: Vec<u16> = if map {"Карта микросервисов\0*.ssmap\0\0"}else if code {"Модели проекта\0*.py;*.prisma\0\0"}else if sqlite{"SQLite\0*.db;*.sqlite;*.sqlite3;*.db3\0Все файлы\0*.*\0\0"}else if plugin{"Манифест плагина (plugin.json)\0plugin.json\0\0"}else if save {
         "Schema Studio (*.pgmap)\0*.pgmap\0\0"
     } else {
         "Schema Studio и SQL\0*.pgmap;*.sql\0PostgreSQL (*.sql)\0*.sql\0Schema Studio (*.pgmap)\0*.pgmap\0\0"
     }
     .encode_utf16()
     .collect();
-    let title: Vec<u16> = if code {
+    let title: Vec<u16> = if map {
+        "Карта микросервисов\0"
+    } else if code {
         "Модели проекта\0"
     } else if sqlite {
         "Открыть SQLite только для чтения\0"
@@ -223,7 +264,9 @@ fn choose_file(
     }
     .encode_utf16()
     .collect();
-    let ext: Vec<u16> = if code || sqlite {
+    let ext: Vec<u16> = if map {
+        "ssmap\0"
+    } else if code || sqlite {
         "\0"
     } else if plugin {
         "json\0"
@@ -268,6 +311,16 @@ fn choose_file(
     }
     let end = buf.iter().position(|&x| x == 0).unwrap_or(buf.len());
     let path = PathBuf::from(OsString::from_wide(&buf[..end]));
+    if map {
+        return if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("ssmap"))
+        {
+            Ok(Some(path))
+        } else {
+            Err("Используйте расширение .ssmap".into())
+        };
+    }
     if plugin || sqlite || code {
         return Ok(Some(path));
     }

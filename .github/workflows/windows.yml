@@ -31,6 +31,6 @@ jobs:
         with:
           name: Schema-Studio-${{ runner.os }}-x64
           path: |
-            dist/*-windows-x64.zip
-            dist/*-linux-x64.tar.gz
+            dist/*-windows-x64.exe
+            dist/*-linux-x64
           if-no-files-found: error

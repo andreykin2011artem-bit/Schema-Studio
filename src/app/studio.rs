@@ -27,7 +27,7 @@ pub(super) struct Studio {
     edit: Option<(Model, usize)>,
     export: Option<(usize, String)>,
     uuid_override: Option<UuidDefault>,
-    dirty: bool,
+    pub(super) dirty: bool,
     confirm: String,
     pub(super) remember: bool,
     pub(super) feedback: String,
@@ -466,131 +466,180 @@ impl App {
         self.studio.feedback.clear();
     }
     pub(super) fn toolbar(&mut self, ctx: &Context) {
+        if !self.tools_open {
+            return;
+        }
+        let mut done = false;
         TopBottomPanel::top("work")
-            .exact_height(45.)
+            .exact_height(if self.studio.design { 116. } else { 78. })
             .show(ctx, |ui| {
-                ui.horizontal_centered(|ui| {
+                ui.add_space(6.);
+                ui.horizontal_top(|ui| {
+                    ui.set_max_height(if self.studio.design { 91. } else { 54. });
                     ui.add_space(7.);
-                    ui.menu_button("Файл", |ui| {
-                        if ui.button("Модели из кода…").clicked() {
-                            self.compare_open(true);
-                            ui.close_menu();
-                        }
-                        if ui.button("Открыть SQLite…").clicked() {
-                            self.open_connection(false);
-                            if self.dialog {
-                                match crate::exchange::choose_sqlite() {
-                                    Ok(Some(p)) => {
-                                        self.login = Login {
-                                            sqlite: true,
-                                            database: p.display().to_string(),
-                                            ..Default::default()
-                                        };
-                                        self.studio.profile.clear();
-                                        self.studio.selected_profile.clear();
-                                        self.studio.remember = false;
-                                        self.studio.open_local = true;
-                                    }
-                                    Ok(None) => self.dialog = false,
-                                    Err(e) => self.error = e,
-                                }
-                            }
-                            ui.close_menu();
-                        }
-                        if self.file_buttons(ui) {
-                            ui.close_menu();
-                        }
-                    });
-                    if ui
-                        .button(if self.studio.dirty {
-                            "Проекты *"
-                        } else {
-                            "Проекты"
-                        })
-                        .clicked()
-                    {
-                        self.refresh_library();
-                        self.studio.projects = true;
-                        self.studio.confirm.clear();
-                    }
-                    if self.studio.design {
-                        if self.model.dialect == "postgresql" && ui.button("+ Таблица").clicked()
-                        {
-                            self.edit_table(None)
-                        }
-                        if ui
-                            .add_enabled(
-                                self.selected.is_some(),
-                                Button::new(if self.model.dialect == "postgresql" {
-                                    "Изменить"
-                                } else {
-                                    "Комментарии"
-                                }),
-                            )
-                            .clicked()
-                        {
-                            self.edit_table(self.selected)
-                        }
-                        if ui.button("Сохранить").clicked() {
-                            self.studio.projects = true;
-                            self.studio.confirm.clear();
-                        }
-                        if self.model.dialect == "postgresql" && ui.button("Создать БД…").clicked()
-                        {
-                            self.open_connection(true)
-                        }
-                    } else {
-                        if ui.button("+ Новая схема").clicked() {
-                            self.start_design(Model::default(), String::new(), false);
-                            self.edit_table(None)
-                        }
-                    }
-                    ui.separator();
-                    if ui
-                        .button("Сравнить")
-                        .on_hover_text(
-                            "Сравнить с другой базой, проектом, SQL или моделями из кода",
-                        )
-                        .clicked()
-                    {
-                        self.compare_open(false);
-                    }
-                    ui.menu_button("Экспорт", |ui| {
-                        if self.model.dialect == "postgresql" {
-                            for (n, label) in
-                                ["Django", "SQLAlchemy", "SQL", "Prisma"].iter().enumerate()
-                            {
-                                if ui.button(*label).clicked() {
-                                    self.studio.uuid_override = None;
-                                    self.show_export(n);
+                    ui.vertical(|ui| {
+                        ui.set_width(if self.studio.design { 310. } else { 286. });
+                        ui.label(RichText::new("ПРОЕКТ").size(12.).color(DIM).strong());
+                        ui.horizontal(|ui| {
+                            ui.menu_button("Файл", |ui| {
+                                if ui.button("Модели из кода…").clicked() {
+                                    self.compare_open(true);
+                                    done = true;
                                     ui.close_menu();
                                 }
+                                if ui.button("Открыть SQLite…").clicked() {
+                                    self.open_connection(false);
+                                    if self.dialog {
+                                        match crate::exchange::choose_sqlite() {
+                                            Ok(Some(p)) => {
+                                                self.login = Login {
+                                                    sqlite: true,
+                                                    database: p.display().to_string(),
+                                                    ..Default::default()
+                                                };
+                                                self.studio.profile.clear();
+                                                self.studio.selected_profile.clear();
+                                                self.studio.remember = false;
+                                                self.studio.open_local = true;
+                                            }
+                                            Ok(None) => self.dialog = false,
+                                            Err(e) => self.error = e,
+                                        }
+                                    }
+                                    done = true;
+                                    ui.close_menu();
+                                }
+                                if self.file_buttons(ui) {
+                                    done = true;
+                                    ui.close_menu();
+                                }
+                            });
+                            if ui
+                                .button(if self.studio.dirty {
+                                    "Проекты *"
+                                } else {
+                                    "Проекты"
+                                })
+                                .clicked()
+                            {
+                                done = true;
+                                self.refresh_library();
+                                self.studio.projects = true;
+                                self.studio.confirm.clear();
                             }
-                            ui.separator();
-                        } else if ui.button("Сохранить схему .pgmap").clicked() {
-                            if let Err(e) = self.schema_file(true) {
-                                self.studio.file_message = Some(e);
+                            if self.studio.design && ui.button("Сохранить").clicked() {
+                                self.studio.projects = true;
+                                self.studio.confirm.clear();
+                                done = true;
                             }
-                            ui.close_menu();
-                        }
-                        if ui.button("Генераторы из плагинов…").clicked() {
-                            self.open_plugins();
-                            ui.close_menu();
+                            if !self.studio.design && ui.button("+ Новая схема").clicked()
+                            {
+                                self.start_design(Model::default(), String::new(), false);
+                                self.edit_table(None);
+                                done = true;
+                            }
+                        });
+                        if self.studio.design {
+                            ui.horizontal(|ui| {
+                                if self.model.dialect == "postgresql"
+                                    && ui.button("+ Таблица").clicked()
+                                {
+                                    done = true;
+                                    self.edit_table(None)
+                                }
+                                if ui
+                                    .add_enabled(
+                                        self.selected.is_some(),
+                                        Button::new(if self.model.dialect == "postgresql" {
+                                            "Изменить"
+                                        } else {
+                                            "Комментарии"
+                                        }),
+                                    )
+                                    .clicked()
+                                {
+                                    done = true;
+                                    self.edit_table(self.selected)
+                                }
+                                if self.model.dialect == "postgresql"
+                                    && ui.button("Создать БД…").clicked()
+                                {
+                                    self.open_connection(true);
+                                    done = true;
+                                }
+                            });
                         }
                     });
-                    if ui.button("Плагины").clicked() {
-                        self.open_plugins();
-                    }
-                    if !self.studio.note.is_empty() {
-                        ui.colored_label(GOLD, short(&self.studio.note, 38))
-                            .on_hover_text(&self.studio.note);
-                    }
+                    ui.separator();
+                    ui.vertical(|ui| {
+                        ui.set_width(230.);
+                        ui.label(RichText::new("КОД И СХЕМЫ").size(12.).color(DIM).strong());
+                        ui.horizontal(|ui| {
+                            if ui.button("Модели из кода").clicked() {
+                                self.compare_open(true);
+                                done = true;
+                            }
+                            ui.menu_button("Экспорт", |ui| {
+                                if self.model.dialect == "postgresql" {
+                                    for (n, label) in
+                                        ["Django", "SQLAlchemy", "SQL", "Prisma"].iter().enumerate()
+                                    {
+                                        if ui.button(*label).clicked() {
+                                            self.studio.uuid_override = None;
+                                            self.show_export(n);
+                                            done = true;
+                                            ui.close_menu();
+                                        }
+                                    }
+                                    ui.separator();
+                                } else if ui.button("Сохранить схему .pgmap").clicked()
+                                {
+                                    if let Err(e) = self.schema_file(true) {
+                                        self.studio.file_message = Some(e);
+                                    }
+                                    done = true;
+                                    ui.close_menu();
+                                }
+                                if ui.button("Генераторы из плагинов…").clicked()
+                                {
+                                    self.open_plugins();
+                                    done = true;
+                                    ui.close_menu();
+                                }
+                            });
+                        });
+                    });
+                    ui.separator();
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new("БАЗЫ ДАННЫХ").size(12.).color(DIM).strong());
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.add(action("Подключения")).clicked() {
+                                self.open_connection(false);
+                                done = true;
+                            }
+                            if ui.button("Сравнить").clicked() {
+                                self.compare_open(false);
+                                done = true;
+                            }
+                            if ui.button("Плагины").clicked() {
+                                self.open_plugins();
+                                done = true;
+                            }
+                        });
+                    });
                 });
+                ui.add_space(6.);
             });
+        if done
+            || (!ctx.memory(|m| m.any_popup_open()) && ctx.input(|i| i.key_pressed(Key::Escape)))
+        {
+            self.tools_open = false;
+        }
     }
     pub(super) fn studio_dialogs(&mut self, ctx: &Context) {
         if ctx.input(|i| i.viewport().close_requested())
-            && (self.studio.dirty
+            && (self.services.dirty
+                || self.studio.dirty
                 || self.studio.edit.is_some()
                 || self.pending.is_some() && self.studio.creating)
         {
@@ -603,7 +652,11 @@ impl App {
                     ui.label("Дождитесь завершения создания базы.");
                 } else {
                     ui.heading("Есть несохранённые изменения");
+                    if self.services.dirty {
+                        ui.label("Карта микросервисов не сохранена.");
+                    }
                     if ui.button("Выйти без сохранения").clicked() {
+                        self.services.dirty = false;
                         self.studio.dirty = false;
                         self.studio.edit = None;
                         ctx.send_viewport_cmd(ViewportCommand::Close);
